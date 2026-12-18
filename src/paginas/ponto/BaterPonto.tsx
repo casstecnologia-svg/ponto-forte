@@ -3,10 +3,10 @@ import { Link } from 'react-router'
 import { CheckCircle2, Fingerprint, MapPin, MapPinOff, Receipt, Volume2, VolumeX, WifiOff } from 'lucide-react'
 import { supabase, mensagemErro } from '../../lib/supabase'
 import { useSessao } from '../../lib/sessao'
-import { dataExtenso, dataLocal, horaFalada, horaLocal, instanteDe } from '../../lib/tempo'
+import { dataExtenso, dataLocal, horaFalada, horaLocal, instanteDe, mensagemBatida, NOME_BATIDA, type Batida } from '../../lib/tempo'
 import { Aviso, Botao, Carregando, Vazio } from '../../componentes/ui'
 
-interface Resultado { id: string; nsr: number; data_hora: string; remota: boolean; situacao_local: string; validacao_id: string | null; repetida: boolean }
+interface Resultado { id: string; nsr: number; data_hora: string; remota: boolean; situacao_local: string; validacao_id: string | null; repetida: boolean; batida?: Batida }
 interface MarcacaoHoje { id: string; data_hora: string; nsr: number; remota: boolean }
 
 const CHAVE_PENDENTE = 'pf:marcacao-pendente'
@@ -42,7 +42,8 @@ function falar(texto: string) {
 }
 
 export default function BaterPonto() {
-  const { prefeitura, vinculos, carregando } = useSessao()
+  const { prefeitura, vinculos, carregando, servidor } = useSessao()
+  const primeiroNome = (servidor?.nome_social || servidor?.nome || '').split(' ')[0]
   const fuso = prefeitura?.fuso ?? 'America/Sao_Paulo'
   const online = useOnline()
   const [agora, setAgora] = useState(new Date())
@@ -90,7 +91,7 @@ export default function BaterPonto() {
       const r = data as Resultado
       setResultado(r)
       navigator.vibrate?.([80, 60, 80])
-      if (voz) falar(`Ponto registrado. ${horaFalada(new Date(r.data_hora), fuso)}.`)
+      if (voz) falar(`${mensagemBatida(r.batida, r.data_hora, fuso)}${primeiroNome ? ', ' + primeiroNome : ''}. ${r.batida ? NOME_BATIDA[r.batida] + ' registrada' : 'Ponto registrado'}, ${horaFalada(new Date(r.data_hora), fuso)}.`)
       carregarHoje()
     } catch (e) {
       setErro(mensagemErro(e))
@@ -119,6 +120,8 @@ export default function BaterPonto() {
         </div>
         <div>
           <p className="text-2xl font-extrabold text-ok-600">PONTO REGISTRADO</p>
+          <p className="mt-1 text-xl font-bold">{mensagemBatida(resultado.batida, resultado.data_hora, fuso)}{primeiroNome ? `, ${primeiroNome}` : ''}!</p>
+          {resultado.batida && <p className="mx-auto mt-2 w-fit rounded-full bg-marca-50 px-4 py-1 font-bold text-marca-800">{NOME_BATIDA[resultado.batida]}</p>}
           <p className="mt-1 text-6xl font-black tabular-nums tracking-tight">{horaLocal(resultado.data_hora, fuso)}</p>
           <p className="mt-1 text-slate-500">{dataExtenso(new Date(resultado.data_hora), fuso)} · Nº {resultado.nsr}</p>
         </div>

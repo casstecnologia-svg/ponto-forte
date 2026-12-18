@@ -110,3 +110,16 @@ describe('saudação', () => {
     expect(saudacao('2026-12-18T06:00:00Z', 'America/Sao_Paulo')).toBe('Boa noite') // 3h
   })
 })
+
+describe('mensagemBatida', () => {
+  it('cumprimenta conforme a batida do dia', async () => {
+    const { mensagemBatida } = await import('./tempo')
+    const f = 'America/Sao_Paulo'
+    expect(mensagemBatida('entrada', '2026-12-18T11:00:00Z', f)).toBe('Bom dia') // 8h
+    expect(mensagemBatida('intervalo', '2026-12-18T14:00:00Z', f)).toBe('Bom almoço') // 11h
+    expect(mensagemBatida('intervalo', '2026-12-18T23:00:00Z', f)).toBe('Bom intervalo') // 20h
+    expect(mensagemBatida('volta', '2026-12-18T16:00:00Z', f)).toBe('Boa tarde') // 13h
+    expect(mensagemBatida('saida', '2026-12-18T20:00:00Z', f)).toBe('Bom descanso') // 17h
+    expect(mensagemBatida(undefined, '2026-12-18T20:00:00Z', f)).toBe('Boa tarde')
+  })
+})

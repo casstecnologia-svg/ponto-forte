@@ -104,6 +104,30 @@ export function saudacao(d: Date | string, fuso = FUSO_PADRAO): string {
   return h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite'
 }
 
+export type Batida = 'entrada' | 'intervalo' | 'volta' | 'saida'
+
+/** Nome da batida para mostrar na tela. */
+export const NOME_BATIDA: Record<Batida, string> = {
+  entrada: 'Entrada',
+  intervalo: 'Saída para o intervalo',
+  volta: 'Volta do intervalo',
+  saida: 'Saída',
+}
+
+/**
+ * Cumprimento conforme a batida do dia: entrada → bom dia/boa tarde/boa noite;
+ * saída para o intervalo → bom almoço (ou bom intervalo fora do horário de almoço);
+ * volta → boa tarde (conforme a hora); saída final → bom descanso.
+ */
+export function mensagemBatida(batida: Batida | undefined, d: Date | string, fuso = FUSO_PADRAO): string {
+  if (batida === 'saida') return 'Bom descanso'
+  if (batida === 'intervalo') {
+    const h = Number(partes(new Date(d), fuso).hour)
+    return h >= 10 && h < 15 ? 'Bom almoço' : 'Bom intervalo'
+  }
+  return saudacao(d, fuso)
+}
+
 /** Data e hora no formato dos arquivos fiscais: "AAAA-MM-ddThh:mm:00-0300". */
 export function dataHoraFiscal(d: Date | string, fuso = FUSO_PADRAO): string {
   const inst = new Date(d)

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Delete, Fingerprint, IdCard, KeyRound, Loader2, MonitorSmartphone, ScanFace, WifiOff, XCircle } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { cpfValido, emailDoCpf, formatarCpf, soDigitos } from '../lib/cpf'
-import { dataExtenso, horaFalada, horaLocal, saudacao } from '../lib/tempo'
+import { dataExtenso, horaFalada, horaLocal, mensagemBatida, NOME_BATIDA, type Batida } from '../lib/tempo'
 import { Aviso, Botao, Campo, Entrada, Logo, Selecao } from '../componentes/ui'
 import CapturaRosto, { type ResultadoRosto } from '../componentes/CapturaRosto'
 
@@ -94,7 +94,7 @@ export default function Totem() {
   const [cpf, setCpf] = useState('')
   const [pin, setPin] = useState('')
   const [vincs, setVincs] = useState<Vinc[]>([])
-  const [resultado, setResultado] = useState<{ nome: string; data_hora: string; nsr: number } | null>(null)
+  const [resultado, setResultado] = useState<{ nome: string; data_hora: string; nsr: number; batida?: Batida } | null>(null)
   const [erro, setErro] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const idRef = useRef<string | null>(null)
@@ -157,9 +157,9 @@ export default function Totem() {
         falar(rosto ? 'Rosto não confirmado. Tente de novo ou use a senha.' : 'CPF ou senha não conferem')
         return
       }
-      setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr })
+      setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr, batida: data.batida })
       setEtapa('ok')
-      falar(`${saudacao(data.data_hora, fuso)}, ${data.nome.split(' ')[0]}. Ponto registrado, ${horaFalada(new Date(data.data_hora), fuso)}.`)
+      falar(`${mensagemBatida(data.batida, data.data_hora, fuso)}, ${data.nome.split(' ')[0]}. ${data.batida ? NOME_BATIDA[data.batida as Batida] + ' registrada' : 'Ponto registrado'}, ${horaFalada(new Date(data.data_hora), fuso)}.`)
     } catch (e) {
       const m = mensagemErro(e)
       if (/não está autorizado/.test(m)) { localStorage.removeItem(CHAVE); carregarInfo() }
@@ -261,7 +261,8 @@ export default function Totem() {
             <div className="surgir flex flex-col items-center gap-3 py-8 text-center" aria-live="assertive">
               <div className="flex size-40 items-center justify-center rounded-full bg-ok-500 text-white shadow-xl"><CheckCircle2 className="size-28" /></div>
               <p className="text-3xl font-extrabold text-ok-600">PONTO REGISTRADO</p>
-              <p className="text-2xl font-bold">{saudacao(resultado.data_hora, fuso)}, {resultado.nome.split(' ')[0]}!</p>
+              <p className="text-2xl font-bold">{mensagemBatida(resultado.batida, resultado.data_hora, fuso)}, {resultado.nome.split(' ')[0]}!</p>
+              {resultado.batida && <p className="-mt-1 rounded-full bg-marca-50 px-4 py-1 text-lg font-bold text-marca-800">{NOME_BATIDA[resultado.batida]}</p>}
               <p className="-mt-2 text-slate-500">{resultado.nome}</p>
               <p className="text-7xl font-black tabular-nums">{horaLocal(resultado.data_hora, fuso)}</p>
               <p className="text-slate-500">Nº {resultado.nsr} · comprovante em “Meus pontos” no celular</p>

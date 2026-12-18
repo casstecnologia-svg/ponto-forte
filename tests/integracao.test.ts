@@ -519,3 +519,54 @@ describe('AEJ (Portaria 671)', () => {
     expect(l.at(-2)!.startsWith('99|1|')).toBe(true)
   })
 })
+
+function cpfAleatorio(): string {
+  const n = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10))
+  for (const t of [10, 11]) {
+    const s = n.reduce((a, d, i) => a + d * (t - i), 0)
+    const r = (s * 10) % 11
+    n.push(r === 10 ? 0 : r)
+  }
+  return n.join('')
+}
+
+describe('qual batida do dia (para o cumprimento)', () => {
+  async function novoServidor(jornada: string | null) {
+    const cpf = cpfAleatorio()
+    const { data: un } = await admin.from('unidades').select('id').eq('nome', 'Paço Municipal').single()
+    const r = await invocar(admin, {
+      acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Teste Batida', cpf, pin: '582913',
+      vinculo: { matricula: 'B' + cpf.slice(0, 6), regime: 'temporario', cargo: 'Teste', unidade_id: un!.id, jornada_id: jornada },
+    })
+    expect(r.corpo.erro).toBeUndefined()
+    return entrarCpf(cpf, '582913')
+  }
+  const bater = async (c: SupabaseClient) => {
+    const { data, error } = await c.rpc('registrar_ponto', { p_id: randomUUID() })
+    expect(error).toBeNull()
+    return data.batida as string
+  }
+
+  it('jornada com almoço: entrada, intervalo, volta e saída', async () => {
+    const c = await novoServidor(null) // sem jornada: considera manhã e tarde
+    const seq = []
+    for (let i = 0; i < 5; i++) seq.push(await bater(c))
+    expect(seq).toEqual(['entrada', 'intervalo', 'volta', 'saida', 'volta'])
+  })
+  it('jornada corrida (um período): a 2ª batida já é a saída', async () => {
+    const { data: j } = await admin.from('jornadas').select('id, horarios').like('nome', '30h%').single()
+    const c = await novoServidor(j!.id)
+    const dia = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short' }).format(new Date())
+    const util = !['Sat', 'Sun'].includes(dia)
+    expect([await bater(c), await bater(c)]).toEqual(['entrada', util ? 'saida' : 'intervalo'])
+  })
+  it('repetir o mesmo toque devolve a mesma batida', async () => {
+    const c = await novoServidor(null)
+    const id = randomUUID()
+    const a = await c.rpc('registrar_ponto', { p_id: id })
+    const b = await c.rpc('registrar_ponto', { p_id: id })
+    expect(a.data.batida).toBe('entrada')
+    expect(b.data.batida).toBe('entrada')
+    expect(b.data.repetida).toBe(true)
+  })
+})

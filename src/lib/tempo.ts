@@ -114,6 +114,17 @@ export const NOME_BATIDA: Record<Batida, string> = {
   saida: 'Saída',
 }
 
+/** Mesma regra do banco (tipo_batida): a enésima batida do dia, conforme os períodos da jornada. */
+export function batidaDaOrdem(n: number, periodos: number): Batida {
+  if (n % 2 === 1) return n === 1 ? 'entrada' : 'volta'
+  return n >= 2 * Math.max(1, periodos) ? 'saida' : 'intervalo'
+}
+
+/** As etapas previstas para o dia: 2 (jornada corrida) ou 4 (com intervalo). */
+export function etapasDoDia(periodos: number): Batida[] {
+  return periodos <= 1 ? ['entrada', 'saida'] : ['entrada', 'intervalo', 'volta', 'saida']
+}
+
 /**
  * Cumprimento conforme a batida do dia: entrada → bom dia/boa tarde/boa noite;
  * saída para o intervalo → bom almoço (ou bom intervalo fora do horário de almoço);

@@ -570,3 +570,43 @@ describe('qual batida do dia (para o cumprimento)', () => {
     expect(b.data.repetida).toBe(true)
   })
 })
+
+describe('conferência do espelho pelo servidor', () => {
+  const mes = '2026-11-01'
+  const h = (c: string) => c.repeat(64)
+  it('RH envia, servidor confirma a versão certa; se o espelho muda, volta a aguardar', async () => {
+    const { data: vj } = await joao.from('vinculos').select('id').single()
+    const totais = { saldo: 30, trabalhado: 600, previsto: 570, extra50: 30, extra100: 0, noturno: 0 }
+    const env = await admin.rpc('enviar_espelhos', { p_prefeitura: PREF, p_mes: mes, p_itens: [{ vinculo_id: vj!.id, hash: h('a'), totais }] })
+    expect(env.error).toBeNull()
+    const { data: e } = await joao.from('espelhos_mensais').select('id, status').eq('mes', mes).single()
+    expect(e!.status).toBe('aguardando')
+    // um colega sem chefia sobre o João não vê nem responde o espelho dele
+    const cpf = cpfAleatorio()
+    const { data: un } = await admin.from('unidades').select('id').eq('nome', 'CRAS').single()
+    await invocar(admin, { acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Colega Teste', cpf, pin: '582913', vinculo: { matricula: 'C' + cpf.slice(0, 6), regime: 'temporario', cargo: 'Teste', unidade_id: un!.id } })
+    const colega = await entrarCpf(cpf, '582913')
+    expect((await colega.from('espelhos_mensais').select('id').eq('id', e!.id)).data).toHaveLength(0)
+    expect((await colega.rpc('responder_espelho', { p_id: e!.id, p_hash: h('a'), p_concorda: true })).error).not.toBeNull()
+    // versão diferente da enviada é recusada
+    expect((await joao.rpc('responder_espelho', { p_id: e!.id, p_hash: h('b'), p_concorda: true })).error?.message).toMatch(/mudou/)
+    // contestar exige motivo
+    expect((await joao.rpc('responder_espelho', { p_id: e!.id, p_hash: h('a'), p_concorda: false, p_motivo: '' })).error).not.toBeNull()
+    expect((await joao.rpc('responder_espelho', { p_id: e!.id, p_hash: h('a'), p_concorda: true })).error).toBeNull()
+    expect((await admin.from('espelhos_mensais').select('status').eq('id', e!.id).single()).data!.status).toBe('confirmado')
+    // reenviar a mesma versão mantém a confirmação; versão nova volta a aguardar
+    await admin.rpc('enviar_espelhos', { p_prefeitura: PREF, p_mes: mes, p_itens: [{ vinculo_id: vj!.id, hash: h('a'), totais }] })
+    expect((await admin.from('espelhos_mensais').select('status').eq('id', e!.id).single()).data!.status).toBe('confirmado')
+    await admin.rpc('enviar_espelhos', { p_prefeitura: PREF, p_mes: mes, p_itens: [{ vinculo_id: vj!.id, hash: h('c'), totais }] })
+    expect((await admin.from('espelhos_mensais').select('status').eq('id', e!.id).single()).data!.status).toBe('aguardando')
+    // contestação avisa o RH
+    await joao.rpc('responder_espelho', { p_id: e!.id, p_hash: h('c'), p_concorda: false, p_motivo: 'Faltou a saída do dia 14' })
+    const { data: av } = await admin.from('notificacoes').select('titulo').eq('titulo', 'Espelho contestado')
+    expect(av!.length).toBeGreaterThan(0)
+  })
+  it('servidor não envia espelho', async () => {
+    const { data: vj } = await joao.from('vinculos').select('id').single()
+    const r = await joao.rpc('enviar_espelhos', { p_prefeitura: PREF, p_mes: mes, p_itens: [{ vinculo_id: vj!.id, hash: h('d'), totais: {} }] })
+    expect(r.error).not.toBeNull()
+  })
+})

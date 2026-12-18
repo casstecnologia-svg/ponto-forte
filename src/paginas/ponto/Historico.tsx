@@ -16,7 +16,7 @@ const corStatus: Record<string, 'amarelo' | 'verde' | 'vermelho' | 'cinza' | 'az
 export default function Historico() {
   const { prefeitura, vinculos } = useSessao()
   const fuso = prefeitura?.fuso ?? 'America/Sao_Paulo'
-  const [mes, setMes] = useState(mesAtual(fuso))
+  const [mes, setMes] = useState(() => new URLSearchParams(window.location.search).get('mes') ?? mesAtual(fuso))
   const [vinculoId, setVinculoId] = useState<string | null>(null)
   const [pedidos, setPedidos] = useState<Pedido[]>([])
   const [valids, setValids] = useState<Valid[]>([])
@@ -43,7 +43,7 @@ export default function Historico() {
           {vinculos.map((v) => <option key={v.id} value={v.id}>{v.cargo} — {v.unidades?.nome}</option>)}
         </Selecao>
       )}
-      <EspelhoCompleto vinculoId={vinculoId} mes={mes} fuso={fuso} prefeituraId={prefeitura?.id}
+      <EspelhoCompleto souServidor vinculoId={vinculoId} mes={mes} fuso={fuso} prefeituraId={prefeitura?.id}
         prefeituraNome={prefeitura?.nome ?? ''} linkComprovante={(id) => `/ponto/comprovante/${id}`} />
 
       {valids.length > 0 && (

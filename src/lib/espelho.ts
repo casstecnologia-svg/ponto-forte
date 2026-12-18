@@ -39,8 +39,19 @@ export interface DiaEspelho {
   atraso: number
   situacao: Situacao
   observacao?: string
+  /** hora extra em dia útil (50% por padrão) */
+  extra50: number
+  /** hora extra em domingo ou feriado (100% por padrão) */
+  extra100: number
+  /** minutos trabalhados entre 22h e 5h (relógio) */
+  noturno: number
 }
-export interface Totais { previsto: number; trabalhado: number; saldo: number; atraso: number; ausencias: number; incompletos: number }
+export interface Totais {
+  previsto: number; trabalhado: number; saldo: number; atraso: number; ausencias: number; incompletos: number
+  extra50: number; extra100: number; noturno: number
+  /** soma dos saldos positivos e dos negativos do mês (banco de horas) */
+  credito: number; debito: number
+}
 
 export const ROTULO_SITUACAO: Record<Situacao, string> = {
   normal: 'Normal',
@@ -68,6 +79,15 @@ export function previstoDoDia(jornada: Jornada | null | undefined, data: string)
 
 export function minutosPrevistos(intervalos: Intervalo[]): number {
   return intervalos.reduce((s, [a, b]) => s + Math.max(0, paraMinutos(b) - paraMinutos(a)), 0)
+}
+
+/** Minutos dos pares que caem no horário noturno (22h às 5h). */
+export function minutosNoturnos(minutos: number[]): number {
+  const m = [...minutos].sort((a, b) => a - b)
+  const sobrepor = (a: number, b: number, x: number, y: number) => Math.max(0, Math.min(b, y) - Math.max(a, x))
+  let total = 0
+  for (let i = 0; i + 1 < m.length; i += 2) total += sobrepor(m[i], m[i + 1], 0, 300) + sobrepor(m[i], m[i + 1], 1320, 1440)
+  return total
 }
 
 /** Soma os pares (1º-2º, 3º-4º...). Um registro sem par não entra na soma. */
@@ -115,6 +135,7 @@ export function calcularEspelho(p: {
     const base: DiaEspelho = {
       data, diaSemana: diaSemana(data), registros, previsto: 0,
       trabalhado: minutosTrabalhados(validos), saldo: 0, atraso: 0, situacao: 'normal',
+      extra50: 0, extra100: 0, noturno: validos.length % 2 === 0 ? minutosNoturnos(validos) : 0,
     }
 
     if ((p.inicioVinculo && data < p.inicioVinculo) || (p.fimVinculo && data > p.fimVinculo)) {
@@ -133,9 +154,12 @@ export function calcularEspelho(p: {
     }
     let saldo = base.trabalhado - previsto
     if (Math.abs(saldo) <= tol) saldo = 0
-    const dia = { ...base, previsto, atraso, saldo }
+    // hora extra: o que passou do previsto; em domingo ou feriado vale o adicional maior
+    const descanso = base.diaSemana === 0 || !!feriado
+    const extra = validos.length % 2 === 0 ? Math.max(0, saldo) : 0
+    const dia = { ...base, previsto, atraso, saldo, extra50: descanso ? 0 : extra, extra100: descanso ? extra : 0 }
 
-    if (data > p.hoje) return { ...dia, saldo: 0, atraso: 0, situacao: 'futuro' }
+    if (data > p.hoje) return { ...dia, saldo: 0, atraso: 0, extra50: 0, extra100: 0, situacao: 'futuro' }
     if (abono) return { ...dia, saldo: Math.max(0, dia.saldo), situacao: 'abonado', observacao: 'Abonado' }
     if (feriado && validos.length === 0) return { ...dia, situacao: 'feriado', observacao: feriado.nome }
     if (validos.length === 0) {
@@ -144,7 +168,7 @@ export function calcularEspelho(p: {
       return { ...dia, situacao: 'ausencia_a_apurar' }
     }
     if (validos.length % 2 === 1) {
-      return { ...dia, saldo: data === p.hoje ? 0 : dia.saldo, situacao: data === p.hoje ? 'em_andamento' : 'incompleto' }
+      return { ...dia, saldo: data === p.hoje ? 0 : dia.saldo, extra50: 0, extra100: 0, situacao: data === p.hoje ? 'em_andamento' : 'incompleto' }
     }
     return { ...dia, situacao: 'normal', observacao: feriado?.nome }
   })
@@ -156,7 +180,12 @@ export function calcularEspelho(p: {
     atraso: t.atraso + d.atraso,
     ausencias: t.ausencias + (d.situacao === 'ausencia_a_apurar' ? 1 : 0),
     incompletos: t.incompletos + (d.situacao === 'incompleto' ? 1 : 0),
-  }), { previsto: 0, trabalhado: 0, saldo: 0, atraso: 0, ausencias: 0, incompletos: 0 })
+    extra50: t.extra50 + d.extra50,
+    extra100: t.extra100 + d.extra100,
+    noturno: t.noturno + d.noturno,
+    credito: t.credito + Math.max(0, d.saldo),
+    debito: t.debito + Math.min(0, d.saldo),
+  }), { previsto: 0, trabalhado: 0, saldo: 0, atraso: 0, ausencias: 0, incompletos: 0, extra50: 0, extra100: 0, noturno: 0, credito: 0, debito: 0 })
 
   return { dias, totais }
 }

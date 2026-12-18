@@ -99,3 +99,9 @@ begin
     (pref, joao, '2034', 'estatutario', 'Auxiliar Administrativo', u_paco, j8, maria, 'presencial', '2019-03-11'),
     (pref, ana, '3150', 'estatutario', 'Professora', u_escola, j6, maria, 'presencial', '2021-02-01');
 end $$;
+
+-- férias e licença fictícias para a linha do tempo
+insert into afastamentos (prefeitura_id, vinculo_id, tipo, inicio, fim, observacao)
+select v.prefeitura_id, v.id, x.tipo, x.inicio::date, x.fim::date, 'Demonstração'
+from (values ('3150', 'ferias', '2026-12-21', '2027-01-09'), ('1001', 'licenca_saude', '2026-12-09', '2026-12-11')) as x(matricula, tipo, inicio, fim)
+join vinculos v on v.matricula = x.matricula and v.prefeitura_id = '11111111-1111-4111-8111-111111111111';

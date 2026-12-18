@@ -4,13 +4,15 @@ import { supabase } from './supabase'
 
 export type Papel = 'admin_municipal' | 'rh' | 'secretario' | 'gestor' | 'servidor' | 'auditor'
 
-export interface Prefeitura { id: string; nome: string; municipio: string; uf: string; fuso: string; validar_ponto_remoto: boolean; biometria_facial: boolean; biometria_limiar: number }
+export interface Prefeitura { id: string; nome: string; municipio: string; uf: string; fuso: string; validar_ponto_remoto: boolean; biometria_facial: boolean; biometria_limiar: number
+  politica_horas: 'banco' | 'pagamento'; banco_validade_meses: number; pct_extra_util: number; pct_extra_descanso: number; pct_noturno: number }
 export interface Membro { id: string; prefeitura_id: string; papel: Papel; secretaria_id: string | null }
 export interface Servidor { id: string; prefeitura_id: string; nome: string; nome_social: string | null; cpf_mascarado: string }
 export interface Vinculo {
   id: string; servidor_id: string; matricula: string; regime: string; cargo: string
   unidade_id: string; jornada_id: string | null; modalidade: string; data_inicio: string; data_fim: string | null
   unidades?: { nome: string } | null
+  jornadas?: { horarios: Record<string, [string, string][]> } | null
 }
 
 interface Contexto {
@@ -61,7 +63,7 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
     }
     try {
       const [p, m, s, a] = await Promise.all([
-        supabase.from('prefeituras').select('id, nome, municipio, uf, fuso, validar_ponto_remoto, biometria_facial, biometria_limiar').order('nome'),
+        supabase.from('prefeituras').select('id, nome, municipio, uf, fuso, validar_ponto_remoto, biometria_facial, biometria_limiar, politica_horas, banco_validade_meses, pct_extra_util, pct_extra_descanso, pct_noturno').order('nome'),
         supabase.from('membros').select('id, prefeitura_id, papel, secretaria_id').eq('user_id', uid).eq('ativo', true),
         supabase.from('servidores').select('id, prefeitura_id, nome, nome_social, cpf_mascarado').eq('user_id', uid).eq('ativo', true),
         supabase.from('plataforma_admins').select('user_id').eq('user_id', uid),
@@ -73,7 +75,7 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
       const ids = (s.data ?? []).map((x) => x.id)
       if (ids.length) {
         const v = await supabase.from('vinculos')
-          .select('id, servidor_id, matricula, regime, cargo, unidade_id, jornada_id, modalidade, data_inicio, data_fim, unidades(nome)')
+          .select('id, servidor_id, matricula, regime, cargo, unidade_id, jornada_id, modalidade, data_inicio, data_fim, unidades(nome), jornadas(horarios)')
           .in('servidor_id', ids).eq('ativo', true).order('data_inicio')
         setVinculos((v.data ?? []) as unknown as Vinculo[])
       } else setVinculos([])

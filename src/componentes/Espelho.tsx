@@ -3,14 +3,19 @@ import { Link } from 'react-router'
 import { ChevronLeft, ChevronRight, MapPin, Printer } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { calcularEspelho, ROTULO_SITUACAO, type AjusteBase, type DiaEspelho, type Jornada, type Totais } from '../lib/espelho'
+import { calcularBanco, hashEspelho, type Banco } from '../lib/banco'
+import { useSessao } from '../lib/sessao'
 import { dataBr, dataLocal, hhmm, instanteDe, NOMES_DIAS, nomeMes, somarMes } from '../lib/tempo'
-import { Carregando, cx, Selo } from './ui'
+import { AreaTexto, Botao, Carregando, cx, Selo } from './ui'
 
 export interface DadosEspelho {
   dias: DiaEspelho[]
   totais: Totais
   vinculo: { matricula: string; cargo: string; regime: string; servidores: { nome: string; cpf_mascarado: string } | null; unidades: { nome: string } | null; jornadas: { nome: string } | null } | null
   fechada: boolean
+  banco: Banco
+  hash: string
+  conferencia: { id: string; status: 'aguardando' | 'confirmado' | 'contestado'; hash: string; respondido_em: string | null; contestacao: string | null } | null
 }
 
 export function useEspelho(vinculoId: string | null, mes: string, fuso: string, prefeituraId?: string) {
@@ -22,13 +27,15 @@ export function useEspelho(vinculoId: string | null, mes: string, fuso: string, 
     setCarregando(true)
     const ini = instanteDe(`${mes}-01`, '00:00', fuso)
     const fim = instanteDe(`${somarMes(mes, 1)}-01`, '00:00', fuso)
-    const [v, m, a, af, f, c] = await Promise.all([
+    const [v, m, a, af, f, c, em, pf] = await Promise.all([
       supabase.from('vinculos').select('matricula, cargo, regime, data_inicio, data_fim, servidores!vinculos_servidor_id_fkey(nome, cpf_mascarado), unidades(nome), jornadas(nome, tipo, horarios, tolerancia_minutos)').eq('id', vinculoId).single(),
       supabase.from('marcacoes_todas').select('id, data_hora, nsr, remota').eq('vinculo_id', vinculoId).gte('data_hora', ini).lt('data_hora', fim).order('data_hora'),
       supabase.from('ajustes').select('id, tipo, status, data_hora, marcacao_id, data_inicio, data_fim, motivo_codigo').eq('vinculo_id', vinculoId),
       supabase.from('afastamentos').select('tipo, inicio, fim').eq('vinculo_id', vinculoId),
       supabase.from('feriados').select('data, nome, tipo').eq('prefeitura_id', prefeituraId).gte('data', `${mes}-01`).lt('data', `${somarMes(mes, 1)}-01`),
       supabase.from('competencias').select('status').eq('prefeitura_id', prefeituraId).eq('mes', `${mes}-01`).maybeSingle(),
+      supabase.from('espelhos_mensais').select('id, mes, status, hash, totais, respondido_em, contestacao').eq('vinculo_id', vinculoId).order('mes'),
+      supabase.from('prefeituras').select('banco_validade_meses').eq('id', prefeituraId).single(),
     ])
     const vin = v.data as unknown as (DadosEspelho['vinculo'] & { data_inicio: string; data_fim: string | null; jornadas: (Jornada & { nome: string }) | null }) | null
     const r = calcularEspelho({
@@ -36,7 +43,13 @@ export function useEspelho(vinculoId: string | null, mes: string, fuso: string, 
       marcacoes: m.data ?? [], ajustes: (a.data ?? []) as AjusteBase[], afastamentos: af.data ?? [], feriados: f.data ?? [],
       inicioVinculo: vin?.data_inicio, fimVinculo: vin?.data_fim,
     })
-    setDados({ ...r, vinculo: vin, fechada: c.data?.status === 'fechada' })
+    const espelhos = (em.data ?? []) as { id: string; mes: string; status: 'aguardando' | 'confirmado' | 'contestado'; hash: string; totais: Totais; respondido_em: string | null; contestacao: string | null }[]
+    // banco: meses anteriores já enviados para conferência + o mês em tela, calculado agora
+    const anteriores = espelhos.filter((e) => e.mes.slice(0, 7) < mes).map((e) => ({ mes: e.mes.slice(0, 7), saldo: e.totais.saldo ?? 0 }))
+    const banco = calcularBanco([...anteriores, { mes, saldo: r.totais.saldo }], pf.data?.banco_validade_meses ?? 12, mes)
+    const hash = await hashEspelho(vinculoId, mes, r.dias, r.totais)
+    const conferencia = espelhos.find((e) => e.mes.slice(0, 7) === mes) ?? null
+    setDados({ ...r, vinculo: vin, fechada: c.data?.status === 'fechada', banco, hash, conferencia })
     setCarregando(false)
   }, [vinculoId, mes, fuso, prefeituraId])
 
@@ -59,22 +72,35 @@ export function SeletorMes({ mes, aoMudar }: { mes: string; aoMudar: (m: string)
   )
 }
 
-export function ResumoTotais({ t }: { t: Totais }) {
-  const itens = [
+export function ResumoTotais({ t, banco }: { t: Totais; banco?: Banco }) {
+  const { prefeitura } = useSessao()
+  const pagamento = prefeitura?.politica_horas === 'pagamento'
+  const itens: [string, string, string][] = [
     ['Trabalhado', hhmm(t.trabalhado), 'text-slate-900'],
     ['Previsto', hhmm(t.previsto), 'text-slate-900'],
-    ['Saldo', hhmm(t.saldo), t.saldo < 0 ? 'text-red-600' : 'text-green-700'],
+    ['Saldo do mês', hhmm(t.saldo), t.saldo < 0 ? 'text-red-600' : 'text-green-700'],
     ['Atrasos', hhmm(t.atraso), t.atraso ? 'text-amber-600' : 'text-slate-900'],
     ['A apurar', String(t.ausencias), t.ausencias ? 'text-red-600' : 'text-slate-900'],
-  ] as const
+    [`Extra ${prefeitura?.pct_extra_util ?? 50}%`, hhmm(t.extra50), t.extra50 ? 'text-marca-700' : 'text-slate-900'],
+    [`Extra ${prefeitura?.pct_extra_descanso ?? 100}%`, hhmm(t.extra100), t.extra100 ? 'text-marca-700' : 'text-slate-900'],
+    [`Noturno ${prefeitura?.pct_noturno ?? 25}%`, hhmm(t.noturno), t.noturno ? 'text-indigo-700' : 'text-slate-900'],
+  ]
+  if (banco && !pagamento) itens.push(['Banco de horas', hhmm(banco.saldo), banco.saldo < 0 ? 'text-red-600' : 'text-green-700'])
+  const vencendo = banco && !pagamento ? banco.creditos.filter((c) => c.restante > 0).slice(0, 3) : []
   return (
-    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+    <div className="space-y-2">
+    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-9">
       {itens.map(([r, v, c]) => (
         <div key={r} className="rounded-2xl bg-white p-3 text-center ring-1 ring-slate-200">
           <p className="text-xs font-semibold uppercase text-slate-500">{r}</p>
           <p className={cx('text-xl font-black tabular-nums', c)}>{v}</p>
         </div>
       ))}
+    </div>
+    {pagamento && <p className="text-xs text-slate-500">Regra da prefeitura: horas extras pagas no mês; faltas e atrasos descontados.</p>}
+    {vencendo.length > 0 && (
+      <p className="text-xs text-slate-600">Banco: {vencendo.map((c) => `${hhmm(c.restante)} de ${nomeMes(c.mes)} vence em ${nomeMes(c.vence)}`).join(' · ')}</p>
+    )}
     </div>
   )
 }
@@ -117,6 +143,9 @@ export function TabelaEspelho({ dias, fuso: _fuso, linkComprovante }: { dias: Di
                 {d.situacao !== 'normal' && <Selo cor={corSituacao[d.situacao]}>{d.observacao ?? ROTULO_SITUACAO[d.situacao]}</Selo>}
                 {d.situacao === 'normal' && d.observacao && <Selo cor="roxo">{d.observacao}</Selo>}
                 {d.atraso > 0 && <span className="ml-1"><Selo cor="amarelo">Atraso {hhmm(d.atraso)}</Selo></span>}
+                {d.extra50 > 0 && <span className="ml-1"><Selo cor="roxo">Extra {hhmm(d.extra50)}</Selo></span>}
+                {d.extra100 > 0 && <span className="ml-1"><Selo cor="roxo">Extra 100% {hhmm(d.extra100)}</Selo></span>}
+                {d.noturno > 0 && <span className="ml-1"><Selo cor="azul">Noturno {hhmm(d.noturno)}</Selo></span>}
               </td>
             </tr>
           ))}
@@ -151,14 +180,66 @@ export function CabecalhoEspelho({ dados, mes, prefeitura }: { dados: DadosEspel
   )
 }
 
-export function EspelhoCompleto({ vinculoId, mes, fuso, prefeituraId, prefeituraNome, linkComprovante }:
-  { vinculoId: string | null; mes: string; fuso: string; prefeituraId?: string; prefeituraNome: string; linkComprovante?: (id: string) => string }) {
-  const { dados, carregando } = useEspelho(vinculoId, mes, fuso, prefeituraId)
+const ROTULO_CONF = { aguardando: 'Aguardando conferência', confirmado: 'Confirmado pelo servidor', contestado: 'Contestado pelo servidor' } as const
+const COR_CONF = { aguardando: 'amarelo', confirmado: 'verde', contestado: 'vermelho' } as const
+
+/** Caixa de conferência: o servidor confirma ou aponta erro; a gestão vê a situação. */
+function Conferencia({ dados, souServidor, aoResponder }: { dados: DadosEspelho; souServidor: boolean; aoResponder: () => void }) {
+  const c = dados.conferencia
+  const [motivo, setMotivo] = useState('')
+  const [discordar, setDiscordar] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+  const [erro, setErro] = useState('')
+  if (!c) return null
+  const mudou = c.hash !== dados.hash
+  const responder = async (concorda: boolean) => {
+    setEnviando(true); setErro('')
+    const { error } = await supabase.rpc('responder_espelho', { p_id: c.id, p_hash: dados.hash, p_concorda: concorda, p_motivo: concorda ? null : motivo })
+    setEnviando(false)
+    if (error) setErro(error.message); else aoResponder()
+  }
+  return (
+    <div className={cx('nao-imprimir rounded-2xl p-4 ring-1', c.status === 'confirmado' ? 'bg-green-50 ring-green-200' : c.status === 'contestado' ? 'bg-red-50 ring-red-200' : 'bg-amber-50 ring-amber-200')}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-bold">Conferência do mês</p>
+        <Selo cor={COR_CONF[c.status]}>{ROTULO_CONF[c.status]}</Selo>
+      </div>
+      {c.status === 'contestado' && c.contestacao && <p className="mt-1 text-sm">Motivo: “{c.contestacao}”</p>}
+      {c.respondido_em && <p className="mt-1 text-xs text-slate-500">Respondido em {dataBr(new Date(c.respondido_em))}</p>}
+      {mudou && <p className="mt-2 text-sm text-slate-700">O espelho mudou depois do envio (por um ajuste). {souServidor ? 'Aguarde o RH enviar a versão nova.' : 'Reenvie para o servidor conferir de novo.'}</p>}
+      {souServidor && !mudou && c.status === 'aguardando' && (
+        <div className="mt-3 space-y-2">
+          <p className="text-sm">Confira os dias e horários acima. Está tudo certo?</p>
+          {!discordar ? (
+            <div className="grid grid-cols-2 gap-2">
+              <Botao className="h-14 text-base" carregando={enviando} onClick={() => responder(true)}>Sim, está certo</Botao>
+              <Botao variante="secundario" className="h-14 text-base" onClick={() => setDiscordar(true)}>Tem erro</Botao>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <AreaTexto placeholder="Ex.: dia 14 eu saí às 17h e não aparece" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+              <div className="grid grid-cols-2 gap-2">
+                <Botao variante="secundario" onClick={() => setDiscordar(false)}>Voltar</Botao>
+                <Botao carregando={enviando} disabled={motivo.trim().length < 5} onClick={() => responder(false)}>Enviar ao RH</Botao>
+              </div>
+            </div>
+          )}
+          {erro && <p className="text-sm font-semibold text-red-700">{erro}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function EspelhoCompleto({ vinculoId, mes, fuso, prefeituraId, prefeituraNome, linkComprovante, souServidor = false }:
+  { vinculoId: string | null; mes: string; fuso: string; prefeituraId?: string; prefeituraNome: string; linkComprovante?: (id: string) => string; souServidor?: boolean }) {
+  const { dados, carregando, recarregar } = useEspelho(vinculoId, mes, fuso, prefeituraId)
   if (carregando || !dados) return <Carregando />
   return (
     <div className="space-y-3">
+      <Conferencia dados={dados} souServidor={souServidor} aoResponder={recarregar} />
       <CabecalhoEspelho dados={dados} mes={mes} prefeitura={prefeituraNome} />
-      <ResumoTotais t={dados.totais} />
+      <ResumoTotais t={dados.totais} banco={dados.banco} />
       <TabelaEspelho dias={dados.dias} fuso={fuso} linkComprovante={linkComprovante} />
     </div>
   )

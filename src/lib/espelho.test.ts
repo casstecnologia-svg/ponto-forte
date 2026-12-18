@@ -123,3 +123,96 @@ describe('mensagemBatida', () => {
     expect(mensagemBatida(undefined, '2026-12-18T20:00:00Z', f)).toBe('Boa tarde')
   })
 })
+
+describe('hora extra, noturno e banco', () => {
+  it('extra 50% em dia útil, 100% no domingo e no feriado', () => {
+    const r = calcularEspelho({
+      ...base,
+      feriados: [{ data: '2026-12-08', nome: 'Feriado municipal', tipo: 'municipal' }],
+      marcacoes: [
+        m('2026-12-03', '07:00'), m('2026-12-03', '11:00'), m('2026-12-03', '13:00'), m('2026-12-03', '18:30'), // qui +1h30
+        m('2026-12-06', '08:00'), m('2026-12-06', '12:00'), // domingo 4h
+        m('2026-12-08', '08:00'), m('2026-12-08', '10:00'), // feriado 2h
+      ],
+    })
+    expect(dia(r, '2026-12-03').extra50).toBe(90)
+    expect(dia(r, '2026-12-06').extra100).toBe(240)
+    expect(dia(r, '2026-12-08').extra100).toBe(120)
+    expect(r.totais.extra50).toBe(90)
+    expect(r.totais.extra100).toBe(360)
+  })
+  it('adicional noturno conta só o que passa das 22h ou antes das 5h', async () => {
+    const { minutosNoturnos } = await import('./espelho')
+    expect(minutosNoturnos([18 * 60, 23 * 60 + 30])).toBe(90)
+    expect(minutosNoturnos([4 * 60, 8 * 60])).toBe(60)
+    expect(minutosNoturnos([8 * 60, 17 * 60])).toBe(0)
+  })
+  it('separa crédito e débito do mês', () => {
+    const r = calcularEspelho({ ...base, marcacoes: [
+      m('2026-12-01', '07:00'), m('2026-12-01', '11:00'), m('2026-12-01', '13:00'), m('2026-12-01', '18:00'), // +60
+      m('2026-12-02', '07:00'), m('2026-12-02', '11:00'), m('2026-12-02', '13:00'), m('2026-12-02', '16:00'), // -60
+    ] })
+    expect(dia(r, '2026-12-01').saldo).toBe(60)
+    expect(dia(r, '2026-12-02').saldo).toBe(-60)
+    expect(r.totais.credito).toBeGreaterThanOrEqual(60)
+    expect(r.totais.debito).toBeLessThanOrEqual(-60)
+  })
+})
+
+describe('banco de horas', () => {
+  it('crédito vence após a validade e débito usa o crédito mais antigo', async () => {
+    const { calcularBanco } = await import('./banco')
+    const b = calcularBanco([
+      { mes: '2026-01', saldo: 120 }, { mes: '2026-02', saldo: 60 }, { mes: '2026-03', saldo: -90 },
+    ], 6, '2026-07')
+    // janeiro vence em julho: sobrou 30 de jan (vencido) e 60 de fev
+    expect(b.vencido).toBe(30)
+    expect(b.saldo).toBe(60)
+    expect(b.creditos[0]).toMatchObject({ mes: '2026-02', vence: '2026-08' })
+  })
+  it('débito sem crédito fica devendo e o próximo crédito abate', async () => {
+    const { calcularBanco } = await import('./banco')
+    const b = calcularBanco([{ mes: '2026-01', saldo: -60 }, { mes: '2026-02', saldo: 100 }], 12, '2026-03')
+    expect(b.devedor).toBe(0)
+    expect(b.saldo).toBe(40)
+  })
+})
+
+describe('painel agora', () => {
+  it('classifica cada momento do dia', async () => {
+    const { situacaoAgora } = await import('./agora')
+    const b = { jornada, data: '2026-12-18', afastado: false, feriado: false }
+    expect(situacaoAgora({ ...b, marcas: [], agora: 400 }).situacao).toBe('a_iniciar')
+    expect(situacaoAgora({ ...b, marcas: [], agora: 440 }).situacao).toBe('atrasado')
+    expect(situacaoAgora({ ...b, marcas: [420], agora: 600 }).situacao).toBe('trabalhando')
+    expect(situacaoAgora({ ...b, marcas: [420, 660], agora: 700 }).situacao).toBe('intervalo')
+    expect(situacaoAgora({ ...b, marcas: [420, 660, 780], agora: 1050 }).situacao).toBe('hora_extra')
+    expect(situacaoAgora({ ...b, marcas: [420, 660, 780], agora: 1120 }).situacao).toBe('perto_limite')
+    expect(situacaoAgora({ ...b, marcas: [420, 660, 780, 1020], agora: 1100 }).situacao).toBe('encerrou')
+    expect(situacaoAgora({ ...b, data: '2026-12-19', marcas: [], agora: 600 }).situacao).toBe('folga')
+    expect(situacaoAgora({ ...b, afastado: true, marcas: [], agora: 600 }).situacao).toBe('afastado')
+  })
+})
+
+describe('alertas da lei', () => {
+  it('aponta interjornada, intervalo curto, jornada longa e falta de folga', async () => {
+    const { alertasDoMes } = await import('./alertas')
+    const marc = [
+      m('2026-12-01', '07:00'), m('2026-12-01', '11:00'), m('2026-12-01', '11:30'), m('2026-12-01', '23:00'), // intervalo 30min, 15h30
+      m('2026-12-02', '07:00'), m('2026-12-02', '15:00'), // 8h após 8h de descanso, sem intervalo
+    ]
+    for (const d of ['03', '04', '05', '06', '07']) marc.push(m(`2026-12-${d}`, '08:00'), m(`2026-12-${d}`, '12:00'))
+    const r = calcularEspelho({ ...base, marcacoes: marc })
+    const tipos = alertasDoMes(r.dias).map((a) => a.tipo)
+    expect(tipos).toContain('intervalo')
+    expect(tipos).toContain('jornada_longa')
+    expect(tipos).toContain('interjornada')
+    expect(tipos).toContain('sem_folga')
+  })
+  it('férias: avisa perto do prazo e marca vencidas', async () => {
+    const { alertasFerias } = await import('./alertas')
+    expect(alertasFerias('2024-03-01', 0, '2026-01-10')[0]).toMatchObject({ grave: false }) // período 1 até 01/03/2026
+    expect(alertasFerias('2023-01-01', 0, '2026-01-10').some((a) => a.grave)).toBe(true)
+    expect(alertasFerias('2024-03-01', 30, '2026-01-10')).toHaveLength(0)
+  })
+})

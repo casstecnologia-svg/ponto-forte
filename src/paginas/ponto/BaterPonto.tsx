@@ -3,11 +3,14 @@ import { Link } from 'react-router'
 import { CheckCircle2, Fingerprint, MapPin, MapPinOff, Receipt, Volume2, VolumeX, WifiOff } from 'lucide-react'
 import { supabase, mensagemErro } from '../../lib/supabase'
 import { useSessao } from '../../lib/sessao'
-import { dataExtenso, dataLocal, horaFalada, horaLocal, instanteDe, mensagemBatida, NOME_BATIDA, type Batida } from '../../lib/tempo'
+import { batidaDaOrdem, dataExtenso, dataLocal, horaFalada, horaLocal, instanteDe, mensagemBatida, NOME_BATIDA, type Batida } from '../../lib/tempo'
 import { Aviso, Botao, Carregando, Vazio } from '../../componentes/ui'
+import EtapasDia, { COR_BATIDA } from '../../componentes/EtapasDia'
+import Checagens from '../../componentes/Checagens'
+import { previstoDoDia } from '../../lib/espelho'
 
 interface Resultado { id: string; nsr: number; data_hora: string; remota: boolean; situacao_local: string; validacao_id: string | null; repetida: boolean; batida?: Batida }
-interface MarcacaoHoje { id: string; data_hora: string; nsr: number; remota: boolean }
+interface MarcacaoHoje { id: string; data_hora: string; nsr: number; remota: boolean; vinculo_id: string }
 
 const CHAVE_PENDENTE = 'pf:marcacao-pendente'
 
@@ -62,7 +65,7 @@ export default function BaterPonto() {
   const carregarHoje = useCallback(async () => {
     if (!vinculos.length) return
     const d = dataLocal(new Date(), fuso)
-    const { data } = await supabase.from('marcacoes').select('id, data_hora, nsr, remota')
+    const { data } = await supabase.from('marcacoes').select('id, data_hora, nsr, remota, vinculo_id')
       .in('vinculo_id', vinculos.map((v) => v.id))
       .gte('data_hora', instanteDe(d, '00:00', fuso)).order('data_hora')
     setHoje((data ?? []) as MarcacaoHoje[])
@@ -105,6 +108,11 @@ export default function BaterPonto() {
     setJustificou(true)
   }
 
+  const vinc = vinculos.find((v) => v.id === vinculoId)
+  const periodos = previstoDoDia(vinc?.jornadas ? { horarios: vinc.jornadas.horarios, tolerancia_minutos: 0 } : null, dataLocal(agora, fuso)).length || 2
+  const doVinculo = hoje.filter((m) => !vinculoId || m.vinculo_id === vinculoId)
+  const proxima = batidaDaOrdem(doVinculo.length + 1, periodos)
+
   if (carregando) return <Carregando />
   if (!vinculos.length) {
     return <Vazio icone={<Fingerprint className="size-14" />} titulo="Nenhum vínculo ativo"
@@ -125,6 +133,12 @@ export default function BaterPonto() {
           <p className="mt-1 text-6xl font-black tabular-nums tracking-tight">{horaLocal(resultado.data_hora, fuso)}</p>
           <p className="mt-1 text-slate-500">{dataExtenso(new Date(resultado.data_hora), fuso)} · Nº {resultado.nsr}</p>
         </div>
+        <EtapasDia periodos={periodos} feitas={doVinculo.length} horas={doVinculo.map((m) => horaLocal(m.data_hora, fuso))} />
+        <Checagens itens={[
+          { ok: true, texto: 'Identidade confirmada (CPF e senha)' },
+          { ok: !resultado.remota, texto: resultado.situacao_local === 'na_unidade' ? 'Dentro da unidade de trabalho' : resultado.situacao_local === 'sem_cerca' ? 'Localização registrada' : resultado.situacao_local === 'sem_localizacao' ? 'Sem localização: o gestor confere' : 'Fora da unidade: o gestor confere' },
+          { ok: true, texto: 'Registro guardado com selo digital (não pode ser alterado)' },
+        ]} />
 
         {resultado.remota && (
           <div className="w-full rounded-2xl bg-amber-50 p-4 text-left ring-1 ring-amber-200">
@@ -184,10 +198,10 @@ export default function BaterPonto() {
       <button onClick={bater} disabled={!vinculoId || enviando || !online}
         aria-label="Bater ponto"
         className={`pulso flex size-64 flex-col items-center justify-center gap-2 rounded-full text-white shadow-2xl transition active:scale-95 disabled:animate-none disabled:opacity-60
-          ${enviando ? 'bg-marca-600' : 'bg-gradient-to-b from-green-500 to-green-700 shadow-green-700/40'}`}>
+          ${enviando ? 'bg-marca-600' : `bg-gradient-to-b ${COR_BATIDA[proxima]}`}`}>
         <Fingerprint className={`size-24 ${enviando ? 'animate-pulse' : ''}`} strokeWidth={1.6} />
         <span className="text-2xl font-black tracking-wide">{enviando ? 'AGUARDE' : 'BATER PONTO'}</span>
-        {etapa && <span className="text-sm">{etapa}</span>}
+        {etapa ? <span className="text-sm">{etapa}</span> : <span className="rounded-full bg-black/15 px-3 py-0.5 text-sm font-bold">{doVinculo.length + 1} · {NOME_BATIDA[proxima]}</span>}
       </button>
 
       {erro && <div className="w-full"><Aviso tipo="erro"><b>O ponto não foi registrado.</b> {erro}</Aviso></div>}
@@ -200,9 +214,8 @@ export default function BaterPonto() {
             {voz ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />} Voz {voz ? 'ligada' : 'desligada'}
           </button>
         </div>
-        {hoje.length === 0 ? (
-          <p className="rounded-2xl bg-white p-4 text-center text-slate-500 ring-1 ring-slate-200">Nenhum registro hoje</p>
-        ) : (
+        <div className="mb-3"><EtapasDia periodos={periodos} feitas={doVinculo.length} horas={doVinculo.map((m) => horaLocal(m.data_hora, fuso))} /></div>
+        {hoje.length === 0 ? null : (
           <div className="flex flex-wrap gap-2">
             {hoje.map((m) => (
               <Link key={m.id} to={`/ponto/comprovante/${m.id}`}

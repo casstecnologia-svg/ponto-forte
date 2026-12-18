@@ -7,6 +7,8 @@ import { cpfValido, emailDoCpf, formatarCpf, soDigitos } from '../lib/cpf'
 import { dataExtenso, horaFalada, horaLocal, mensagemBatida, NOME_BATIDA, type Batida } from '../lib/tempo'
 import { Aviso, Botao, Campo, Entrada, Logo, Selecao } from '../componentes/ui'
 import CapturaRosto, { type ResultadoRosto } from '../componentes/CapturaRosto'
+import EtapasDia from '../componentes/EtapasDia'
+import Checagens from '../componentes/Checagens'
 
 const CHAVE = 'pf:totem-chave'
 
@@ -94,7 +96,7 @@ export default function Totem() {
   const [cpf, setCpf] = useState('')
   const [pin, setPin] = useState('')
   const [vincs, setVincs] = useState<Vinc[]>([])
-  const [resultado, setResultado] = useState<{ nome: string; data_hora: string; nsr: number; batida?: Batida } | null>(null)
+  const [resultado, setResultado] = useState<{ nome: string; data_hora: string; nsr: number; batida?: Batida; n?: number; rosto?: boolean } | null>(null)
   const [erro, setErro] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const idRef = useRef<string | null>(null)
@@ -157,7 +159,7 @@ export default function Totem() {
         falar(rosto ? 'Rosto não confirmado. Tente de novo ou use a senha.' : 'CPF ou senha não conferem')
         return
       }
-      setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr, batida: data.batida })
+      setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr, batida: data.batida, n: data.batida_n, rosto: !!rosto })
       setEtapa('ok')
       falar(`${mensagemBatida(data.batida, data.data_hora, fuso)}, ${data.nome.split(' ')[0]}. ${data.batida ? NOME_BATIDA[data.batida as Batida] + ' registrada' : 'Ponto registrado'}, ${horaFalada(new Date(data.data_hora), fuso)}.`)
     } catch (e) {
@@ -266,6 +268,12 @@ export default function Totem() {
               <p className="-mt-2 text-slate-500">{resultado.nome}</p>
               <p className="text-7xl font-black tabular-nums">{horaLocal(resultado.data_hora, fuso)}</p>
               <p className="text-slate-500">Nº {resultado.nsr} · comprovante em “Meus pontos” no celular</p>
+              {resultado.n && <EtapasDia grande periodos={resultado.batida === 'saida' && resultado.n === 2 ? 1 : 2} feitas={resultado.n} />}
+              <Checagens itens={[
+                { ok: true, texto: resultado.rosto ? 'Rosto reconhecido, com prova de vida' : 'CPF e senha conferidos' },
+                { ok: true, texto: `Aparelho autorizado${info.unidade ? ` · ${info.unidade}` : ''}` },
+                { ok: true, texto: 'Registro guardado com selo digital' },
+              ]} />
               <Botao className="mt-2 h-14 w-full text-lg" onClick={reiniciar}>Próximo</Botao>
             </div>
           )}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Outlet } from 'react-router'
-import { Bell, BadgeCheck, Building2, FileText, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, UserRoundCog, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
+import { Bell, BadgeCheck, Building2, FileText, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, UserRoundCog, Plane, Radio, ScrollText, ShieldCheck, TriangleAlert, Users, X } from 'lucide-react'
 import { ROTULO_PAPEL, useSessao } from '../../lib/sessao'
 import { Carregando, Logo } from '../../componentes/ui'
 
@@ -14,6 +14,8 @@ export default function LayoutGestao() {
   const grupos = [
     { titulo: 'Dia a dia', itens: [
       { para: '/gestao', rotulo: 'Painel', Icone: LayoutDashboard, fim: true },
+      { para: '/gestao/agora', rotulo: 'Agora (tempo real)', Icone: Radio },
+      { para: '/gestao/alertas', rotulo: 'Alertas da lei', Icone: TriangleAlert },
       { para: '/gestao/avisos', rotulo: 'Avisos', Icone: Bell },
       { para: '/gestao/validacoes', rotulo: 'Pontos fora da unidade', Icone: BadgeCheck },
       { para: '/gestao/ajustes', rotulo: 'Pedidos de ajuste', Icone: ClipboardList },

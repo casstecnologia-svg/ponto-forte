@@ -3,12 +3,15 @@ import { useSearchParams } from 'react-router'
 import { CheckCircle2, CircleDashed, Download, Lock, LockOpen, Plus, ScanFace, ShieldCheck, Trash2 } from 'lucide-react'
 import { supabase, chamarFuncao, mensagemErro } from '../../lib/supabase'
 import { ROTULO_PAPEL, ROTULO_REGIME, useSessao, type Papel } from '../../lib/sessao'
-import { calcularEspelho, ROTULO_AFASTAMENTO, type AjusteBase, type Jornada } from '../../lib/espelho'
+import { ROTULO_AFASTAMENTO, type Totais } from '../../lib/espelho'
+import { carregarMes } from '../../lib/mes'
+import { hashEspelho } from '../../lib/banco'
 import { dataBr, dataLocal, hhmm, horaLocal, instanteDe, mesAtual, nomeMes, somarMes } from '../../lib/tempo'
 import { EspelhoCompleto, SeletorMes } from '../../componentes/Espelho'
 import { AreaTexto, Aviso, Botao, Campo, Cartao, Carregando, Entrada, Modal, Selecao, Selo, Tabela, Td } from '../../componentes/ui'
 import { Titulo } from './LayoutGestao'
 import { useOpcoes } from './Servidores'
+import LinhaDoTempo from '../../componentes/LinhaDoTempo'
 
 interface VincOpcao { id: string; matricula: string; cargo: string; servidores: { nome: string } | null }
 
@@ -27,7 +30,7 @@ export function Espelhos() {
   const fuso = prefeitura?.fuso ?? 'America/Sao_Paulo'
   const [params, setParams] = useSearchParams()
   const vinculos = useVinculos(prefeitura?.id)
-  const [mes, setMes] = useState(mesAtual(fuso))
+  const [mes, setMes] = useState(params.get('mes') ?? mesAtual(fuso))
   const vinculoId = params.get('vinculo') ?? vinculos[0]?.id ?? null
   return (
     <div>
@@ -42,7 +45,7 @@ export function Espelhos() {
   )
 }
 
-interface Afast { id: string; tipo: string; inicio: string; fim: string; observacao: string | null; vinculos: { matricula: string; servidores: { nome: string } | null } | null }
+interface Afast { id: string; vinculo_id: string; tipo: string; inicio: string; fim: string; observacao: string | null; vinculos: { matricula: string; servidores: { nome: string } | null } | null }
 
 export function Afastamentos() {
   const { prefeitura } = useSessao()
@@ -52,8 +55,8 @@ export function Afastamentos() {
   const [erro, setErro] = useState('')
   const carregar = useCallback(async () => {
     if (!prefeitura) return
-    const { data } = await supabase.from('afastamentos').select('id, tipo, inicio, fim, observacao, vinculos(matricula, servidores!vinculos_servidor_id_fkey(nome))')
-      .eq('prefeitura_id', prefeitura.id).order('inicio', { ascending: false }).limit(200)
+    const { data } = await supabase.from('afastamentos').select('id, vinculo_id, tipo, inicio, fim, observacao, vinculos(matricula, servidores!vinculos_servidor_id_fkey(nome))')
+      .eq('prefeitura_id', prefeitura.id).order('inicio', { ascending: false }).limit(1000)
     setLista((data ?? []) as unknown as Afast[])
   }, [prefeitura])
   useEffect(() => { carregar() }, [carregar])
@@ -79,6 +82,10 @@ export function Afastamentos() {
         </div>
         {erro && <div className="mt-3"><Aviso tipo="erro">{erro}</Aviso></div>}
       </Cartao>
+      <div className="mb-6">
+        <LinhaDoTempo fuso={prefeitura?.fuso ?? 'America/Sao_Paulo'} hoje={dataLocal(new Date(), prefeitura?.fuso ?? 'America/Sao_Paulo')}
+          lista={lista.map((a) => ({ id: a.id, vinculo_id: a.vinculo_id, tipo: a.tipo, inicio: a.inicio, fim: a.fim, nome: a.vinculos?.servidores?.nome ?? '' }))} />
+      </div>
       <div className="rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
         <Tabela cabecalho={['Servidor', 'Tipo', 'Período', 'Observação', '']}>
           {lista.map((a) => (
@@ -96,28 +103,15 @@ export function Afastamentos() {
   )
 }
 
-interface LinhaRelatorio { nome: string; matricula: string; regime: string; cargo: string; unidade: string; trabalhado: number; previsto: number; saldo: number; atraso: number; ausencias: number; incompletos: number }
+interface LinhaRelatorio extends Totais { vinculo_id: string; nome: string; matricula: string; regime: string; cargo: string; unidade: string; hash: string; totaisCompletos: Totais }
+type StatusConf = 'aguardando' | 'confirmado' | 'contestado'
 
 async function gerarRelatorio(pid: string, mes: string, fuso: string): Promise<LinhaRelatorio[]> {
-  const ini = instanteDe(`${mes}-01`, '00:00', fuso), fim = instanteDe(`${somarMes(mes, 1)}-01`, '00:00', fuso)
-  const [v, m, a, af, f] = await Promise.all([
-    supabase.from('vinculos').select('id, matricula, regime, cargo, data_inicio, data_fim, servidores!vinculos_servidor_id_fkey(nome), unidades(nome), jornadas(horarios, tolerancia_minutos)').eq('prefeitura_id', pid).order('matricula'),
-    supabase.from('marcacoes_todas').select('id, vinculo_id, data_hora, nsr').eq('prefeitura_id', pid).gte('data_hora', ini).lt('data_hora', fim).limit(100000),
-    supabase.from('ajustes').select('id, vinculo_id, tipo, status, data_hora, marcacao_id, data_inicio, data_fim, motivo_codigo').eq('prefeitura_id', pid).eq('status', 'aprovado'),
-    supabase.from('afastamentos').select('vinculo_id, tipo, inicio, fim').eq('prefeitura_id', pid),
-    supabase.from('feriados').select('data, nome, tipo').eq('prefeitura_id', pid),
-  ])
-  type V = { id: string; matricula: string; regime: string; cargo: string; data_inicio: string; data_fim: string | null; servidores: { nome: string } | null; unidades: { nome: string } | null; jornadas: Jornada | null }
-  const hoje = dataLocal(new Date(), fuso)
-  return ((v.data ?? []) as unknown as V[]).map((x) => {
-    const { totais } = calcularEspelho({
-      mes, fuso, hoje, jornada: x.jornadas, inicioVinculo: x.data_inicio, fimVinculo: x.data_fim,
-      marcacoes: (m.data ?? []).filter((y) => y.vinculo_id === x.id),
-      ajustes: ((a.data ?? []) as (AjusteBase & { vinculo_id: string })[]).filter((y) => y.vinculo_id === x.id),
-      afastamentos: (af.data ?? []).filter((y) => y.vinculo_id === x.id), feriados: f.data ?? [],
-    })
-    return { nome: x.servidores?.nome ?? '', matricula: x.matricula, regime: x.regime, cargo: x.cargo, unidade: x.unidades?.nome ?? '', ...totais }
-  })
+  const linhas = await carregarMes(pid, mes, fuso)
+  return Promise.all(linhas.map(async ({ vinculo: x, dias, totais }) => ({
+    vinculo_id: x.id, nome: x.servidores?.nome ?? '', matricula: x.matricula, regime: x.regime, cargo: x.cargo, unidade: x.unidades?.nome ?? '',
+    hash: await hashEspelho(x.id, mes, dias, totais), totaisCompletos: totais, ...totais,
+  })))
 }
 
 function baixarCsv(nome: string, linhas: (string | number)[][]) {
@@ -127,13 +121,24 @@ function baixarCsv(nome: string, linhas: (string | number)[][]) {
   const a = document.createElement('a'); a.href = url; a.download = nome; a.click(); URL.revokeObjectURL(url)
 }
 
+function SeloConf({ s, motivo }: { s: string; motivo?: string | null }) {
+  const m: Record<string, ['verde' | 'amarelo' | 'vermelho' | 'cinza' | 'azul', string]> = {
+    confirmado: ['verde', 'Confirmado'], aguardando: ['amarelo', 'Aguardando'], contestado: ['vermelho', 'Contestado'],
+    nao_enviado: ['cinza', 'Não enviado'], desatualizado: ['azul', 'Mudou após envio'],
+  }
+  return <span title={motivo ?? undefined}><Selo cor={m[s][0]}>{m[s][1]}</Selo></span>
+}
+
 export function Fechamento() {
   const { prefeitura, podeEscrever } = useSessao()
   const fuso = prefeitura?.fuso ?? 'America/Sao_Paulo'
-  const [mes, setMes] = useState(somarMes(mesAtual(fuso), 0))
+  const [mes, setMes] = useState(() => new URLSearchParams(window.location.search).get('mes') ?? mesAtual(fuso))
   const [rel, setRel] = useState<LinhaRelatorio[] | null>(null)
   const [status, setStatus] = useState<{ status: string; motivo: string | null; alterado_em: string } | null>(null)
   const [pend, setPend] = useState(0)
+  const [conf, setConf] = useState<Record<string, { status: StatusConf; hash: string; contestacao: string | null }>>({})
+  const [enviando, setEnviando] = useState(false)
+  const [filtro, setFiltro] = useState<'' | StatusConf | 'nao_enviado'>('')
   const [reabrir, setReabrir] = useState(false)
   const [motivo, setMotivo] = useState('')
   const [erro, setErro] = useState('')
@@ -147,6 +152,8 @@ export function Fechamento() {
       supabase.from('validacoes_remotas').select('id', { count: 'exact', head: true }).eq('prefeitura_id', prefeitura.id).in('status', ['pendente', 'esclarecimento']),
     ])
     setStatus(c.data); setPend((aj.count ?? 0) + (va.count ?? 0))
+    const { data: em } = await supabase.from('espelhos_mensais').select('vinculo_id, status, hash, contestacao').eq('prefeitura_id', prefeitura.id).eq('mes', `${mes}-01`)
+    setConf(Object.fromEntries((em ?? []).map((e) => [e.vinculo_id, e])))
     setRel(await gerarRelatorio(prefeitura.id, mes, fuso))
   }, [prefeitura, mes, fuso])
   useEffect(() => { carregar() }, [carregar])
@@ -159,9 +166,29 @@ export function Fechamento() {
   }
 
   const exportar = () => rel && baixarCsv(`frequencia-${mes}.csv`, [
-    ['Nome', 'Matrícula', 'Vínculo', 'Cargo', 'Unidade', 'Trabalhado', 'Previsto', 'Saldo', 'Atrasos', 'Ausências a apurar', 'Dias incompletos'],
-    ...rel.map((r) => [r.nome, r.matricula, ROTULO_REGIME[r.regime] ?? r.regime, r.cargo, r.unidade, hhmm(r.trabalhado), hhmm(r.previsto), hhmm(r.saldo), hhmm(r.atraso), r.ausencias, r.incompletos]),
+    ['Nome', 'Matrícula', 'Vínculo', 'Cargo', 'Unidade', 'Trabalhado', 'Previsto', 'Saldo', 'Atrasos', 'Ausências a apurar', 'Dias incompletos',
+      `Extra ${prefeitura?.pct_extra_util}%`, `Extra ${prefeitura?.pct_extra_descanso}%`, `Noturno ${prefeitura?.pct_noturno}%`, 'Conferência'],
+    ...rel.map((r) => [r.nome, r.matricula, ROTULO_REGIME[r.regime] ?? r.regime, r.cargo, r.unidade, hhmm(r.trabalhado), hhmm(r.previsto), hhmm(r.saldo), hhmm(r.atraso), r.ausencias, r.incompletos,
+      hhmm(r.extra50), hhmm(r.extra100), hhmm(r.noturno), situacaoConf(r)]),
   ])
+
+  const situacaoConf = (r: LinhaRelatorio): StatusConf | 'nao_enviado' | 'desatualizado' => {
+    const c = conf[r.vinculo_id]
+    if (!c) return 'nao_enviado'
+    return c.hash !== r.hash ? 'desatualizado' : c.status
+  }
+  const contagem = (rel ?? []).reduce<Record<string, number>>((t, r) => { const k = situacaoConf(r); t[k] = (t[k] ?? 0) + 1; return t }, {})
+  const enviarConferencia = async () => {
+    if (!rel || !prefeitura) return
+    setEnviando(true); setErro('')
+    const itens = rel.filter((r) => ['nao_enviado', 'desatualizado'].includes(situacaoConf(r)))
+      .map((r) => ({ vinculo_id: r.vinculo_id, hash: r.hash, totais: r.totaisCompletos }))
+    for (let i = 0; i < itens.length; i += 200) {
+      const { error } = await supabase.rpc('enviar_espelhos', { p_prefeitura: prefeitura.id, p_mes: `${mes}-01`, p_itens: itens.slice(i, i + 200) })
+      if (error) { setErro(mensagemErro(error)); break }
+    }
+    setEnviando(false); carregar()
+  }
 
   const exportarMarcacoes = async () => {
     if (!prefeitura) return
@@ -199,17 +226,39 @@ export function Fechamento() {
         </Cartao>
       </div>
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
+      <Cartao titulo="Conferência pelos servidores">
+        <p className="mb-3 text-sm text-slate-600">Cada servidor confere o próprio espelho no celular e confirma ou aponta erro. Tudo fica registrado, sem papel para assinar.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {([['nao_enviado', 'Não enviados', 'bg-slate-50 ring-slate-200'], ['aguardando', 'Aguardando', 'bg-amber-50 ring-amber-200'],
+            ['contestado', 'Contestados', 'bg-red-50 ring-red-200'], ['confirmado', 'Confirmados', 'bg-green-50 ring-green-200'],
+            ['desatualizado', 'Mudaram após envio', 'bg-sky-50 ring-sky-200']] as const).map(([k, r, c]) => (
+            <button key={k} onClick={() => setFiltro(filtro === k ? '' : k as typeof filtro)}
+              className={`rounded-2xl p-3 text-left ring-1 ${c} ${filtro === k ? 'ring-2 ring-marca-500' : ''}`}>
+              <p className="text-2xl font-black tabular-nums">{contagem[k] ?? 0}</p><p className="text-xs font-semibold text-slate-600">{r}</p>
+            </button>
+          ))}
+        </div>
+        {podeEscrever && !fechada && (
+          <Botao className="mt-3" carregando={enviando} disabled={!rel || !((contagem.nao_enviado ?? 0) + (contagem.desatualizado ?? 0))} onClick={enviarConferencia}>
+            Enviar espelhos para conferência ({(contagem.nao_enviado ?? 0) + (contagem.desatualizado ?? 0)})
+          </Botao>
+        )}
+      </Cartao>
       <Cartao titulo={`Resumo de ${nomeMes(mes)}`}>
         {!rel ? <Carregando /> : (
-          <Tabela cabecalho={['Servidor', 'Matrícula', 'Unidade', 'Trabalhado', 'Previsto', 'Saldo', 'Atrasos', 'A apurar', 'Incompletos']}>
-            {rel.map((r) => (
-              <tr key={r.matricula}>
+          <Tabela cabecalho={['Servidor', 'Matrícula', 'Unidade', 'Trabalhado', 'Previsto', 'Saldo', `Extra ${prefeitura?.pct_extra_util}%`, `Extra ${prefeitura?.pct_extra_descanso}%`, 'Noturno', 'Atrasos', 'A apurar', 'Incompletos', 'Conferência']}>
+            {rel.filter((r) => !filtro || situacaoConf(r) === filtro).map((r) => (
+              <tr key={r.vinculo_id}>
                 <Td className="font-semibold">{r.nome}</Td><Td className="tabular-nums">{r.matricula}</Td><Td className="text-slate-500">{r.unidade}</Td>
                 <Td className="tabular-nums">{hhmm(r.trabalhado)}</Td><Td className="tabular-nums">{hhmm(r.previsto)}</Td>
                 <Td className={`tabular-nums font-semibold ${r.saldo < 0 ? 'text-red-600' : 'text-green-700'}`}>{hhmm(r.saldo)}</Td>
+                <Td className="tabular-nums">{r.extra50 ? hhmm(r.extra50) : '—'}</Td>
+                <Td className="tabular-nums">{r.extra100 ? hhmm(r.extra100) : '—'}</Td>
+                <Td className="tabular-nums">{r.noturno ? hhmm(r.noturno) : '—'}</Td>
                 <Td className="tabular-nums">{r.atraso ? hhmm(r.atraso) : '—'}</Td>
                 <Td>{r.ausencias ? <Selo cor="vermelho">{r.ausencias}</Selo> : '—'}</Td>
                 <Td>{r.incompletos ? <Selo cor="amarelo">{r.incompletos}</Selo> : '—'}</Td>
+                <Td><SeloConf s={situacaoConf(r)} motivo={conf[r.vinculo_id]?.contestacao} /></Td>
               </tr>
             ))}
           </Tabela>
@@ -352,6 +401,7 @@ export function Conformidade() {
   return (
     <div>
       <Titulo sub="Situação real do sistema frente à Portaria MTP 671/2021, CLT e LGPD. Nada aqui é declaração de homologação.">Conformidade legal</Titulo>
+      <ConfigCalculos />
       <ConfigBiometria />
       <div className="grid gap-3 md:grid-cols-2">
         {itens.map(([ok, t, d]) => (
@@ -363,6 +413,45 @@ export function Conformidade() {
       </div>
       <p className="mt-6 text-sm text-slate-500">Para servidores estatutários e comissionados valem o estatuto e os decretos municipais; a Portaria 671 se aplica aos empregados celetistas.</p>
     </div>
+  )
+}
+
+function ConfigCalculos() {
+  const { prefeitura, ehAdmin, recarregar } = useSessao()
+  const [f, setF] = useState(() => prefeitura ? {
+    politica_horas: prefeitura.politica_horas, banco_validade_meses: prefeitura.banco_validade_meses,
+    pct_extra_util: prefeitura.pct_extra_util, pct_extra_descanso: prefeitura.pct_extra_descanso, pct_noturno: prefeitura.pct_noturno,
+  } : null)
+  const [msg, setMsg] = useState<{ t: 'ok' | 'erro'; m: string } | null>(null)
+  const [salvando, setSalvando] = useState(false)
+  if (!prefeitura || !f) return null
+  const pode = ehAdmin // só o administrador municipal altera os dados da prefeitura
+  const salvar = async () => {
+    setSalvando(true); setMsg(null)
+    const { error } = await supabase.from('prefeituras').update(f).eq('id', prefeitura.id)
+    setSalvando(false)
+    if (error) setMsg({ t: 'erro', m: mensagemErro(error) }); else { setMsg({ t: 'ok', m: 'Regras salvas. Os espelhos já usam os novos valores.' }); await recarregar() }
+  }
+  const num = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: Number(e.target.value) })
+  return (
+    <Cartao className="mb-6" titulo="Regras de cálculo da prefeitura">
+      <p className="mb-3 text-sm text-slate-600">Cada município segue o seu estatuto e as suas leis. Ajuste aqui como as horas a mais e a menos são tratadas. Os percentuais aparecem no espelho e no relatório para a folha.</p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Campo rotulo="Horas a mais e a menos">
+          <Selecao disabled={!pode} value={f.politica_horas} onChange={(e) => setF({ ...f, politica_horas: e.target.value as 'banco' | 'pagamento' })}>
+            <option value="banco">Banco de horas (compensa)</option>
+            <option value="pagamento">Pagar extras e descontar faltas</option>
+          </Selecao>
+        </Campo>
+        <Campo rotulo="Validade do banco (meses)"><Entrada disabled={!pode || f.politica_horas !== 'banco'} type="number" min={1} max={24} value={f.banco_validade_meses} onChange={num('banco_validade_meses')} /></Campo>
+        <Campo rotulo="Extra em dia útil (%)"><Entrada disabled={!pode} type="number" min={0} max={200} value={f.pct_extra_util} onChange={num('pct_extra_util')} /></Campo>
+        <Campo rotulo="Extra domingo/feriado (%)"><Entrada disabled={!pode} type="number" min={0} max={200} value={f.pct_extra_descanso} onChange={num('pct_extra_descanso')} /></Campo>
+        <Campo rotulo="Adicional noturno (%)"><Entrada disabled={!pode} type="number" min={0} max={100} value={f.pct_noturno} onChange={num('pct_noturno')} /></Campo>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">Referências: CLT art. 59 (extra mínimo de 50%, até 2h por dia) e art. 73 (noturno das 22h às 5h, mínimo de 20%); Lei 8.112 art. 73 e 75 (extra 50%, noturno 25%), muito usada como modelo nos estatutos municipais. Banco de horas: até 6 meses por acordo individual e até 12 por acordo coletivo (CLT art. 59 §2º e §5º), ou o prazo da lei municipal.</p>
+      {pode && <Botao className="mt-3" carregando={salvando} onClick={salvar}>Salvar regras</Botao>}
+      {msg && <div className="mt-3"><Aviso tipo={msg.t === 'ok' ? 'ok' : 'erro'}>{msg.m}</Aviso></div>}
+    </Cartao>
   )
 }
 

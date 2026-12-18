@@ -14,6 +14,8 @@ import Comprovante from './paginas/ponto/Comprovante'
 import Ajuste from './paginas/ponto/Ajuste'
 import LayoutGestao from './paginas/gestao/LayoutGestao'
 import Painel from './paginas/gestao/Painel'
+import Agora from './paginas/gestao/Agora'
+import Alertas from './paginas/gestao/Alertas'
 import { Ajustes, Validacoes } from './paginas/gestao/Pendencias'
 import Servidores from './paginas/gestao/Servidores'
 import Estrutura from './paginas/gestao/Estrutura'
@@ -63,6 +65,8 @@ export default function App() {
           </Route>
           <Route path="/gestao" element={<Protegido><LayoutGestao /></Protegido>}>
             <Route index element={<Painel />} />
+            <Route path="agora" element={<Agora />} />
+            <Route path="alertas" element={<Alertas />} />
             <Route path="validacoes" element={<Validacoes />} />
             <Route path="validacoes/:id" element={<Validacoes />} />
             <Route path="ajustes" element={<Ajustes />} />

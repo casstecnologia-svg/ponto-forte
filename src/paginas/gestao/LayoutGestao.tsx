@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Outlet } from 'react-router'
-import { Bell, BadgeCheck, Building2, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, UserRoundCog, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
+import { Bell, BadgeCheck, Building2, FileText, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, UserRoundCog, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
 import { ROTULO_PAPEL, useSessao } from '../../lib/sessao'
 import { Carregando, Logo } from '../../componentes/ui'
 
@@ -30,6 +30,7 @@ export default function LayoutGestao() {
     ] },
     { titulo: 'RH', itens: [
       ...(podeEscrever || auditor ? [{ para: '/gestao/fechamento', rotulo: 'Fechamento e relatórios', Icone: FileSpreadsheet }] : []),
+      ...(podeEscrever || auditor ? [{ para: '/gestao/arquivos-fiscais', rotulo: 'Arquivos fiscais (AFD)', Icone: FileText }] : []),
       ...(ehAdmin ? [{ para: '/gestao/acessos', rotulo: 'Acessos', Icone: ShieldCheck }] : []),
       ...(ehAdmin || auditor ? [{ para: '/gestao/auditoria', rotulo: 'Auditoria', Icone: ScrollText }] : []),
       { para: '/gestao/conformidade', rotulo: 'Conformidade legal', Icone: LockKeyhole },

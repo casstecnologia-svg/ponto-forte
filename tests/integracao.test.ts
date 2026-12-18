@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { emailDoCpf } from '../src/lib/cpf'
+import { conferirAfdRepP, crc16Kermit, lerAfd } from '../src/lib/afd'
 
 const URL = process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'
 const ANON = process.env.SUPABASE_ANON_KEY!
@@ -67,8 +68,10 @@ describe('registro de ponto', () => {
   it('NSR é sequencial e sem buracos mesmo com registros simultâneos', async () => {
     const r = await Promise.all([joao, ana, maria, joao, ana].map((c) => c.rpc('registrar_ponto', { p_id: randomUUID() })))
     r.forEach((x) => expect(x.error).toBeNull())
-    const { data } = await service.from('marcacoes').select('nsr').order('nsr')
-    const nsrs = data!.map((x) => x.nsr)
+    // o NSR é um só por estabelecimento, para todos os tipos de registro do AFD (2, 5 e 7)
+    const { data } = await service.from('marcacoes').select('nsr')
+    const { data: ev } = await service.from('afd_eventos').select('nsr')
+    const nsrs = [...data!, ...ev!].map((x) => x.nsr).sort((a, b) => a - b)
     expect(nsrs).toEqual(nsrs.map((_, i) => i + 1))
   })
 
@@ -441,5 +444,58 @@ describe('ponto só pelo rosto (sem CPF)', () => {
     expect(data.ok).toBe(false)
     for (const n of ['João', 'Ana']) await admin.rpc('excluir_rosto', { p_servidor: ids[n] })
     await admin.from('prefeituras').update({ biometria_facial: false }).eq('id', PREF)
+  })
+})
+
+describe('AFD (Portaria 671)', () => {
+  let estab: string
+  const hoje = new Date().toISOString().slice(0, 10)
+  beforeAll(async () => {
+    estab = (await admin.from('estabelecimentos').select('id').eq('padrao', true).single()).data!.id
+  })
+
+  it('gera AFD válido: tamanhos, CRC, hash encadeado, trailer e assinatura', async () => {
+    expect((await joao.rpc('gerar_afd', { p_estabelecimento: estab, p_inicio: '2026-01-01', p_fim: hoje })).error).not.toBeNull()
+    const { data, error } = await admin.rpc('gerar_afd', { p_estabelecimento: estab, p_inicio: '2020-01-01', p_fim: '2099-12-31' })
+    expect(error).toBeNull()
+    expect(data.arquivo).toMatch(/^AFD\d{17}11222333000181REP_P\.txt$/)
+    expect(data.marcacoes).toBeGreaterThan(5)
+    expect(await conferirAfdRepP(data.conteudo, '')).toEqual([])
+    const linhas: string[] = data.conteudo.split('\r\n')
+    expect(linhas[0].slice(250, 253)).toBe('004')
+    expect(linhas.some((l) => l[9] === '2')).toBe(true)
+    expect(linhas.some((l) => l[9] === '5' && l[34] === 'I')).toBe(true)
+    // o hash do arquivo é o mesmo gravado na marcação
+    const { data: m } = await service.from('marcacoes').select('nsr, hash').eq('estabelecimento_id', estab).order('nsr').limit(1).single()
+    expect(linhas.find((l) => Number(l.slice(0, 9)) === m!.nsr && l[9] === '7')!.slice(73)).toBe(m!.hash)
+    // um arquivo de período parcial confere a partir do hash anterior
+    const parcial = await admin.rpc('gerar_afd', { p_estabelecimento: estab, p_inicio: hoje, p_fim: hoje })
+    expect(await conferirAfdRepP(parcial.data.conteudo, null)).toEqual([])
+  })
+
+  it('importa AFD de relógio de outra marca para o espelho, sem duplicar', async () => {
+    const linha = (c: string) => c + crc16Kermit(c)
+    const cab = linha('0000000001' + '1' + '11222333000181' + ' '.repeat(14) + 'PREFEITURA'.padEnd(150) + '00004004330012345'
+      + '2026-12-01' + '2026-12-31' + '2026-12-31T18:00:00-0300' + '004' + '1' + '00000000000191' + 'iDClass'.padEnd(30))
+    const texto = [cab,
+      linha('000000010' + '3' + `${hoje}T07:00:00-0300` + '008301661305'),
+      linha('000000011' + '3' + `${hoje}T07:05:00-0300` + '099999999999'),
+    ].join('\r\n') + '\r\n'
+    const afd = lerAfd(texto, 'America/Sao_Paulo')
+    const args = { p_estabelecimento: estab, p_cnpj_arquivo: afd.cnpj, p_rep: afd.rep, p_leiaute: afd.leiaute, p_arquivo: 'AFD_teste.txt', p_sha256: 'x', p_registros: afd.registros }
+    expect((await joao.rpc('importar_afd', args)).error).not.toBeNull()
+    expect((await admin.rpc('importar_afd', { ...args, p_cnpj_arquivo: '00000000000191' })).error?.message).toMatch(/CNPJ/)
+    const r = await admin.rpc('importar_afd', args)
+    expect(r.error).toBeNull()
+    expect(r.data).toMatchObject({ importadas: 1, repetidas: 0, sem_servidor: 1 })
+    expect((await admin.rpc('importar_afd', args)).data).toMatchObject({ importadas: 0, repetidas: 1 })
+    // João vê a marcação do relógio no espelho (visão unificada)
+    const { data } = await joao.from('marcacoes_todas').select('fonte, data_hora').like('fonte', 'relogio:%')
+    expect(data).toHaveLength(1)
+    // a linha original do relógio fica guardada como veio
+    const { data: orig } = await service.from('marcacoes_importadas').select('linha')
+    expect(orig![0].linha).toBe(afd.registros[0].linha)
+    // importada é imutável
+    expect((await service.from('marcacoes_importadas').delete().neq('nsr', 0)).error?.message).toMatch(/imutável/)
   })
 })

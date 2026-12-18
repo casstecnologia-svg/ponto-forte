@@ -102,7 +102,7 @@ async function gerarRelatorio(pid: string, mes: string, fuso: string): Promise<L
   const ini = instanteDe(`${mes}-01`, '00:00', fuso), fim = instanteDe(`${somarMes(mes, 1)}-01`, '00:00', fuso)
   const [v, m, a, af, f] = await Promise.all([
     supabase.from('vinculos').select('id, matricula, regime, cargo, data_inicio, data_fim, servidores!vinculos_servidor_id_fkey(nome), unidades(nome), jornadas(horarios, tolerancia_minutos)').eq('prefeitura_id', pid).order('matricula'),
-    supabase.from('marcacoes').select('id, vinculo_id, data_hora, nsr').eq('prefeitura_id', pid).gte('data_hora', ini).lt('data_hora', fim).limit(100000),
+    supabase.from('marcacoes_todas').select('id, vinculo_id, data_hora, nsr').eq('prefeitura_id', pid).gte('data_hora', ini).lt('data_hora', fim).limit(100000),
     supabase.from('ajustes').select('id, vinculo_id, tipo, status, data_hora, marcacao_id, data_inicio, data_fim, motivo_codigo').eq('prefeitura_id', pid).eq('status', 'aprovado'),
     supabase.from('afastamentos').select('vinculo_id, tipo, inicio, fim').eq('prefeitura_id', pid),
     supabase.from('feriados').select('data, nome, tipo').eq('prefeitura_id', pid),
@@ -343,7 +343,8 @@ export function Conformidade() {
     [true, 'LGPD: CPF separado e minimização', 'CPF em tabela restrita, localização só no momento da marcação, mensagens externas sem dados pessoais.'],
     [true, 'Isolamento entre prefeituras (RLS)', 'Cada prefeitura só enxerga os próprios dados; escopo por secretaria e chefia.'],
     [true, 'Biometria facial opcional e protegida', 'Desligada por padrão; nenhuma foto é guardada, só código numérico criptografado (Vault), comparado no servidor; prova de vida; senha sempre disponível.'],
-    [false, 'Arquivo AFD (REP-P) e AEJ (PTRP)', 'Layouts oficiais dos Anexos da Portaria 671 — próxima etapa.'],
+    [true, 'Arquivo AFD (REP-P)', 'Gerado no leiaute 004 do Anexo V: NSR único por CNPJ, CRC-16/KERMIT, hash SHA-256 encadeado. Importa AFD de relógios de terceiros.'],
+    [false, 'Arquivo AEJ (PTRP)', 'Leiaute do Anexo VI — próxima etapa.'],
     [false, 'Assinatura ICP-Brasil (art. 88)', 'PAdES no comprovante e CAdES nos arquivos fiscais — depende do certificado da prefeitura.'],
     [false, 'Registro no INPI e Atestado Técnico', 'Exigências para REP-P de celetistas — feitas na homologação.'],
     [false, 'Normas municipais', 'Estatuto e decretos de frequência de cada município precisam ser conferidos antes do uso oficial.'],

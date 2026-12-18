@@ -17,6 +17,7 @@ import Painel from './paginas/gestao/Painel'
 import { Ajustes, Validacoes } from './paginas/gestao/Pendencias'
 import Servidores from './paginas/gestao/Servidores'
 import Estrutura from './paginas/gestao/Estrutura'
+import ArquivosFiscais from './paginas/gestao/ArquivosFiscais'
 import { Acessos, Afastamentos, Auditoria, Conformidade, Espelhos, Fechamento } from './paginas/gestao/RH'
 
 function Protegido({ children }: { children: React.ReactNode }) {
@@ -75,6 +76,7 @@ export default function App() {
             <Route path="acessos" element={<Acessos />} />
             <Route path="auditoria" element={<Auditoria />} />
             <Route path="conformidade" element={<Conformidade />} />
+            <Route path="arquivos-fiscais" element={<ArquivosFiscais />} />
             <Route path="avisos" element={<Avisos />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

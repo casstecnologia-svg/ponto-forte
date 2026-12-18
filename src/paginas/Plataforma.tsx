@@ -54,6 +54,7 @@ export default function Plataforma() {
             </Tabela>
           </div>
         )}
+        <RepPConfig />
       </main>
       <NovaPrefeitura aberto={novo} aoFechar={() => setNovo(false)} aoCriar={() => { setNovo(false); carregar(); recarregar() }} />
     </div>
@@ -97,5 +98,30 @@ function NovaPrefeitura({ aberto, aoFechar, aoCriar }: { aberto: boolean; aoFech
         <Botao className="w-full" carregando={enviando} onClick={criar}>Criar prefeitura</Botao>
       </div>
     </Modal>
+  )
+}
+
+// Dados do Ponto Forte como REP-P que vão no cabeçalho de todo AFD
+function RepPConfig() {
+  const [f, setF] = useState({ inpi: '', desenvolvedor_documento: '' })
+  const [msg, setMsg] = useState<{ tipo: 'ok' | 'erro'; t: string } | null>(null)
+  useEffect(() => {
+    supabase.from('rep_p_config').select('inpi, desenvolvedor_documento').single().then(({ data }) => data && setF(data))
+  }, [])
+  const salvar = async () => {
+    const { error } = await supabase.from('rep_p_config').update({ inpi: f.inpi.replace(/\D/g, ''), desenvolvedor_documento: f.desenvolvedor_documento.replace(/\D/g, '') }).eq('id', true)
+    setMsg(error ? { tipo: 'erro', t: mensagemErro(error) } : { tipo: 'ok', t: 'Salvo. Os próximos AFD já saem com estes dados.' })
+  }
+  return (
+    <section className="mt-8 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+      <h2 className="text-lg font-bold">Registro do Ponto Forte como REP-P</h2>
+      <p className="mb-3 text-sm text-slate-500">Vão no cabeçalho e no nome de todos os arquivos AFD. Enquanto não houver registro no INPI, o campo sai zerado.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Campo rotulo="Nº de registro no INPI (até 17 dígitos)"><Entrada inputMode="numeric" value={f.inpi} onChange={(e) => setF({ ...f, inpi: e.target.value })} /></Campo>
+        <Campo rotulo="CNPJ do desenvolvedor"><Entrada inputMode="numeric" value={f.desenvolvedor_documento} onChange={(e) => setF({ ...f, desenvolvedor_documento: e.target.value })} /></Campo>
+        <div className="flex items-end"><Botao className="w-full" onClick={salvar}>Salvar</Botao></div>
+      </div>
+      {msg && <div className="mt-3"><Aviso tipo={msg.tipo}>{msg.t}</Aviso></div>}
+    </section>
   )
 }

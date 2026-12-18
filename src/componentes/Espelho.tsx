@@ -24,7 +24,7 @@ export function useEspelho(vinculoId: string | null, mes: string, fuso: string, 
     const fim = instanteDe(`${somarMes(mes, 1)}-01`, '00:00', fuso)
     const [v, m, a, af, f, c] = await Promise.all([
       supabase.from('vinculos').select('matricula, cargo, regime, data_inicio, data_fim, servidores!vinculos_servidor_id_fkey(nome, cpf_mascarado), unidades(nome), jornadas(nome, tipo, horarios, tolerancia_minutos)').eq('id', vinculoId).single(),
-      supabase.from('marcacoes').select('id, data_hora, nsr, remota').eq('vinculo_id', vinculoId).gte('data_hora', ini).lt('data_hora', fim).order('data_hora'),
+      supabase.from('marcacoes_todas').select('id, data_hora, nsr, remota').eq('vinculo_id', vinculoId).gte('data_hora', ini).lt('data_hora', fim).order('data_hora'),
       supabase.from('ajustes').select('id, tipo, status, data_hora, marcacao_id, data_inicio, data_fim, motivo_codigo').eq('vinculo_id', vinculoId),
       supabase.from('afastamentos').select('tipo, inicio, fim').eq('vinculo_id', vinculoId),
       supabase.from('feriados').select('data, nome, tipo').eq('prefeitura_id', prefeituraId).gte('data', `${mes}-01`).lt('data', `${somarMes(mes, 1)}-01`),

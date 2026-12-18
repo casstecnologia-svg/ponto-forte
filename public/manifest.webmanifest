@@ -1,0 +1,11 @@
+{
+  "name": "Ponto Forte",
+  "short_name": "Ponto Forte",
+  "description": "Registro de ponto eletrônico para prefeituras",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1549de",
+  "lang": "pt-BR",
+  "icons": [{ "src": "/icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

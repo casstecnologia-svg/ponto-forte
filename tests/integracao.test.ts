@@ -1,0 +1,214 @@
+// Testes de integração REAL contra o Supabase local (supabase start).
+// Rodar: npm run test:integracao
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { randomUUID } from 'node:crypto'
+import { emailDoCpf } from '../src/lib/cpf'
+
+const URL = process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'
+const ANON = process.env.SUPABASE_ANON_KEY!
+const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY!
+const PREF = '11111111-1111-4111-8111-111111111111'
+// No ambiente de desenvolvimento a função pode rodar fora do Docker (deno run): FUNCTIONS_URL aponta para ela.
+const FN = process.env.FUNCTIONS_URL ?? `${URL}/functions/v1/gestao-usuarios`
+async function invocar(c: SupabaseClient, body: unknown) {
+  const token = (await c.auth.getSession()).data.session!.access_token
+  const r = await fetch(FN, { method: 'POST', headers: { Authorization: `Bearer ${token}`, apikey: ANON, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return { status: r.status, corpo: await r.json() }
+}
+
+async function entrar(email: string, senha: string): Promise<SupabaseClient> {
+  const c = createClient(URL, ANON, { auth: { persistSession: false } })
+  const { error } = await c.auth.signInWithPassword({ email, password: senha })
+  if (error) throw error
+  return c
+}
+const entrarCpf = async (cpf: string, pin: string) => entrar(await emailDoCpf(cpf), pin)
+
+let joao: SupabaseClient, maria: SupabaseClient, ana: SupabaseClient, admin: SupabaseClient
+let service: SupabaseClient
+
+beforeAll(async () => {
+  service = createClient(URL, SERVICE, { auth: { persistSession: false } })
+  joao = await entrarCpf('08301661305', '135790')
+  maria = await entrarCpf('52601815906', '246810')
+  ana = await entrarCpf('18609139034', '975310')
+  admin = await entrar('admin@demo.pontoforte.app', 'Demo@Ponto2026')
+})
+
+describe('login', () => {
+  it('recusa PIN errado', async () => {
+    await expect(entrarCpf('08301661305', '000000')).rejects.toThrow()
+  })
+})
+
+describe('registro de ponto', () => {
+  let primeira: { id: string; nsr: number; remota: boolean; validacao_id: string | null }
+
+  it('registra na unidade e devolve NSR', async () => {
+    const { data, error } = await joao.rpc('registrar_ponto', {
+      p_id: randomUUID(), p_latitude: -17.0481, p_longitude: -50.1453, p_precisao: 10, p_origem: 'celular',
+    })
+    expect(error).toBeNull()
+    primeira = data
+    expect(data.nsr).toBeGreaterThan(0)
+    expect(data.remota).toBe(false)
+    expect(data.situacao_local).toBe('na_unidade')
+  })
+
+  it('reenvio do mesmo toque não duplica (idempotência)', async () => {
+    const id = randomUUID()
+    const a = await joao.rpc('registrar_ponto', { p_id: id })
+    const b = await joao.rpc('registrar_ponto', { p_id: id })
+    expect(b.data.nsr).toBe(a.data.nsr)
+    expect(b.data.repetida).toBe(true)
+  })
+
+  it('NSR é sequencial e sem buracos mesmo com registros simultâneos', async () => {
+    const r = await Promise.all([joao, ana, maria, joao, ana].map((c) => c.rpc('registrar_ponto', { p_id: randomUUID() })))
+    r.forEach((x) => expect(x.error).toBeNull())
+    const { data } = await service.from('marcacoes').select('nsr').order('nsr')
+    const nsrs = data!.map((x) => x.nsr)
+    expect(nsrs).toEqual(nsrs.map((_, i) => i + 1))
+  })
+
+  it('cadeia de hash é íntegra', async () => {
+    const { data } = await service.from('marcacoes').select('nsr, hash, hash_anterior').order('nsr')
+    for (let i = 1; i < data!.length; i++) expect(data![i].hash_anterior).toBe(data![i - 1].hash)
+  })
+
+  it('marcação original é imutável, até para a chave de serviço', async () => {
+    const upd = await service.from('marcacoes').update({ data_hora: new Date().toISOString() }).eq('id', primeira.id)
+    expect(upd.error?.message).toMatch(/imutável/)
+    const del = await service.from('marcacoes').delete().eq('id', primeira.id)
+    expect(del.error?.message).toMatch(/imutável/)
+  })
+
+  it('usuário não insere marcação direto na tabela', async () => {
+    const { error } = await joao.from('marcacoes').insert({ id: randomUUID() })
+    expect(error).not.toBeNull()
+  })
+
+  it('comprovante mostra CPF completo só ao próprio servidor', async () => {
+    const proprio = await joao.rpc('comprovante', { p_marcacao: primeira.id })
+    expect(proprio.data.cpf).toBe('08301661305')
+    const gestora = await maria.rpc('comprovante', { p_marcacao: primeira.id })
+    expect(gestora.data.cpf).toMatch(/\*\*\*/)
+    const colega = await ana.rpc('comprovante', { p_marcacao: primeira.id })
+    expect(colega.error).not.toBeNull()
+  })
+})
+
+describe('isolamento (RLS)', () => {
+  it('servidor só vê as próprias marcações', async () => {
+    const { data } = await ana.from('marcacoes').select('servidor_id')
+    const ids = new Set(data!.map((x) => x.servidor_id))
+    expect(ids.size).toBe(1)
+  })
+  it('servidor não lê CPF de colegas', async () => {
+    const { data } = await joao.from('servidores_sigilo').select('cpf')
+    expect(data!.length).toBe(1)
+  })
+  it('gestora vê a equipe', async () => {
+    const { data } = await maria.from('vinculos').select('matricula')
+    expect(data!.map((x) => x.matricula).sort()).toEqual(['1001', '2034', '3150'])
+  })
+  it('servidor não altera cadastro', async () => {
+    const { data } = await joao.from('secretarias').update({ nome: 'X' }).eq('prefeitura_id', PREF).select()
+    expect(data ?? []).toHaveLength(0)
+  })
+})
+
+describe('ponto remoto com validação do gestor', () => {
+  let validacao: string
+  it('marcação fora da unidade vale e gera validação + aviso ao gestor', async () => {
+    const { data, error } = await joao.rpc('registrar_ponto', {
+      p_id: randomUUID(), p_latitude: -16.6869, p_longitude: -49.2648, p_precisao: 15, p_origem: 'celular',
+    })
+    expect(error).toBeNull()
+    expect(data.remota).toBe(true)
+    expect(data.validacao_id).toBeTruthy()
+    validacao = data.validacao_id
+    const { data: avisos } = await maria.from('notificacoes').select('titulo').eq('link', `/gestao/validacoes/${validacao}`)
+    expect(avisos!.length).toBe(1)
+    const { data: fila } = await service.from('fila_mensagens').select('parametros').eq('chave_dedup', `valid:${validacao}:${(await maria.auth.getUser()).data.user!.id}`)
+    expect(JSON.stringify(fila)).not.toMatch(/08301661305|latitude/)
+  })
+  it('servidor não aprova o próprio ponto', async () => {
+    const { error } = await joao.rpc('decidir_validacao', { p_id: validacao, p_decisao: 'aprovada' })
+    expect(error).not.toBeNull()
+  })
+  it('contestação exige motivo e não altera a marcação', async () => {
+    const semMotivo = await maria.rpc('decidir_validacao', { p_id: validacao, p_decisao: 'contestada' })
+    expect(semMotivo.error).not.toBeNull()
+    const { error } = await maria.rpc('decidir_validacao', { p_id: validacao, p_decisao: 'contestada', p_parecer: 'Não havia serviço externo agendado' })
+    expect(error).toBeNull()
+    const { data } = await service.from('validacoes_remotas').select('status, marcacao_id').eq('id', validacao).single()
+    expect(data!.status).toBe('contestada')
+    const { data: m } = await service.from('marcacoes').select('id').eq('id', data!.marcacao_id)
+    expect(m).toHaveLength(1)
+  })
+})
+
+describe('tratamento (ajustes) e fechamento', () => {
+  it('servidor pede inclusão, gestora aprova', async () => {
+    const ontem = new Date(Date.now() - 86400000).toISOString()
+    const { data: id, error } = await joao.rpc('solicitar_ajuste', {
+      p_vinculo_id: (await joao.from('vinculos').select('id').single()).data!.id,
+      p_tipo: 'inclusao', p_motivo_codigo: 'esquecimento', p_motivo: 'Esqueci de bater a saída', p_data_hora: ontem,
+    })
+    expect(error).toBeNull()
+    const proprio = await joao.rpc('decidir_ajuste', { p_id: id, p_aprovar: true })
+    expect(proprio.error).not.toBeNull()
+    const ok = await maria.rpc('decidir_ajuste', { p_id: id, p_aprovar: true })
+    expect(ok.error).toBeNull()
+  })
+  it('mês fechado bloqueia novos ajustes; reabrir exige motivo', async () => {
+    const mes = new Date().toISOString().slice(0, 7) + '-01'
+    expect((await maria.rpc('definir_competencia', { p_prefeitura: PREF, p_mes: mes, p_fechar: true })).error).not.toBeNull()
+    expect((await admin.rpc('definir_competencia', { p_prefeitura: PREF, p_mes: mes, p_fechar: true })).error).toBeNull()
+    const vinc = (await ana.from('vinculos').select('id').single()).data!.id
+    const r = await ana.rpc('solicitar_ajuste', { p_vinculo_id: vinc, p_tipo: 'abono', p_motivo_codigo: 'atestado_medico',
+      p_motivo: 'Consulta médica', p_data_inicio: new Date().toISOString().slice(0, 10), p_data_fim: new Date().toISOString().slice(0, 10) })
+    expect(r.error?.message).toMatch(/fechado/)
+    expect((await admin.rpc('definir_competencia', { p_prefeitura: PREF, p_mes: mes, p_fechar: false })).error).not.toBeNull()
+    expect((await admin.rpc('definir_competencia', { p_prefeitura: PREF, p_mes: mes, p_fechar: false, p_motivo: 'Correção solicitada' })).error).toBeNull()
+  })
+  it('auditoria registra e não pode ser apagada', async () => {
+    const { data } = await admin.from('auditoria').select('tabela').eq('tabela', 'competencias')
+    expect(data!.length).toBeGreaterThanOrEqual(2)
+    const del = await service.from('auditoria').delete().eq('tabela', 'competencias')
+    expect(del.error).not.toBeNull()
+  })
+})
+
+describe('painel', () => {
+  it('resume para gestão e nega para servidor', async () => {
+    const ok = await admin.rpc('painel_resumo', { p_prefeitura: PREF })
+    expect(ok.data.vinculos_ativos).toBe(3)
+    expect((await joao.rpc('painel_resumo', { p_prefeitura: PREF })).error).not.toBeNull()
+  })
+})
+
+describe('função gestao-usuarios', () => {
+  it('RH cadastra servidor com CPF e PIN, e ele consegue entrar', async () => {
+    const { data: un } = await admin.from('unidades').select('id').limit(1).single()
+    const r = await invocar(admin, {
+      acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Carlos Teste', cpf: '99603082430', pin: '482916',
+      vinculo: { matricula: '9001', regime: 'temporario', cargo: 'Vigia', unidade_id: un!.id },
+    })
+    expect(r.corpo.erro).toBeUndefined()
+    expect(r.status).toBe(200)
+    const carlos = await entrarCpf('99603082430', '482916')
+    const { data } = await carlos.from('vinculos').select('cargo').single()
+    expect(data!.cargo).toBe('Vigia')
+  })
+  it('servidor comum não cadastra ninguém', async () => {
+    const r = await invocar(joao, { acao: 'criar_servidor', prefeitura_id: PREF })
+    expect(r.status).toBe(403)
+  })
+  it('recusa PIN fácil e CPF inválido', async () => {
+    expect((await invocar(admin, { acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Fulano', cpf: '12345678900', pin: '482916', vinculo: {} })).corpo.erro).toMatch(/CPF/)
+    expect((await invocar(admin, { acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Fulano', cpf: '62819482112', pin: '123456', vinculo: {} })).corpo.erro).toMatch(/fácil/)
+  })
+})

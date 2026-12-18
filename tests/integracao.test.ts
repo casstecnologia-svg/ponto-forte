@@ -388,3 +388,58 @@ describe('biometria facial', () => {
     await admin.from('prefeituras').update({ biometria_facial: false }).eq('id', PREF)
   })
 })
+
+describe('ponto só pelo rosto (sem CPF)', () => {
+  const anon = () => createClient(URL, ANON, { auth: { persistSession: false } })
+  const aleatorio = () => Array.from({ length: 1024 }, () => Math.random() - 0.5)
+  const ruido = (v: number[], f: number) => v.map((x) => x + (Math.random() - 0.5) * f)
+  const rosto: Record<string, number[]> = { João: aleatorio(), Ana: aleatorio() }
+  let chave: string
+  const ids: Record<string, string> = {}
+  const identificar = (vetor: number[], extra: Record<string, unknown> = {}) => anon().rpc('totem_identificar_rosto', {
+    p_chave: chave, p_vetor: vetor, p_antispoof: 0.8, p_vivacidade: 0.9, p_desafio: true, p_id: randomUUID(), ...extra })
+
+  beforeAll(async () => {
+    const { data: un } = await admin.from('unidades').select('id').eq('nome', 'CRAS').single()
+    chave = (await admin.rpc('autorizar_dispositivo', { p_unidade: un!.id, p_nome: 'Totem rosto' })).data.chave
+    const { data } = await admin.from('servidores').select('id, nome')
+    for (const n of ['João', 'Ana', 'Maria']) ids[n] = data!.find((s) => s.nome.startsWith(n))!.id
+    await admin.from('prefeituras').update({ biometria_facial: true }).eq('id', PREF)
+    for (const n of ['João', 'Ana']) {
+      const r = await admin.rpc('cadastrar_rosto', { p_servidor: ids[n], p_vetor: rosto[n], p_qualidade: 0.9, p_versao: 'teste' })
+      expect(r.error).toBeNull()
+    }
+  })
+
+  it('reconhece a pessoa sem CPF, registra e devolve nome e saudação', async () => {
+    const { data, error } = await identificar(ruido(rosto['Ana'], 0.3))
+    expect(error).toBeNull()
+    expect(data.ok).toBe(true)
+    expect(data.nome).toMatch(/^Ana/)
+    expect(['Bom dia', 'Boa tarde', 'Boa noite']).toContain(data.saudacao)
+    const { data: m } = await service.from('marcacoes').select('metodo, servidor_id, situacao_local').eq('id', data.id).single()
+    expect(m).toMatchObject({ metodo: 'rosto', servidor_id: ids['Ana'], situacao_local: 'totem' })
+  })
+
+  it('rosto desconhecido não registra e pede o CPF', async () => {
+    const { data } = await identificar(aleatorio())
+    expect(data.ok).toBe(false)
+    expect(data.usar_cpf).toBe(true)
+  })
+
+  it('duas pessoas muito parecidas: na dúvida não escolhe ninguém', async () => {
+    await admin.rpc('cadastrar_rosto', { p_servidor: ids['Maria'], p_vetor: ruido(rosto['João'], 0.05), p_qualidade: 0.9, p_versao: 'teste' })
+    const { data } = await identificar(rosto['João'])
+    expect(data.ok).toBe(false)
+    expect(data.usar_cpf).toBe(true)
+    await admin.rpc('excluir_rosto', { p_servidor: ids['Maria'] })
+    expect((await identificar(ruido(rosto['João'], 0.3))).data.nome).toMatch(/^João/)
+  })
+
+  it('sem prova de vida não identifica', async () => {
+    const { data } = await identificar(rosto['Ana'], { p_desafio: false })
+    expect(data.ok).toBe(false)
+    for (const n of ['João', 'Ana']) await admin.rpc('excluir_rosto', { p_servidor: ids[n] })
+    await admin.from('prefeituras').update({ biometria_facial: false }).eq('id', PREF)
+  })
+})

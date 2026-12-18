@@ -88,7 +88,7 @@ export default function Servidores() {
   const [novo, setNovo] = useState(false)
   const [editar, setEditar] = useState<Linha | null>(null)
   const [pin, setPin] = useState<Linha | null>(null)
-  const [rosto, setRosto] = useState<Linha | null>(null)
+  const [rosto, setRosto] = useState<{ id: string; nome: string; novo?: boolean } | null>(null)
   const [comRosto, setComRosto] = useState<Set<string>>(new Set())
   const biometria = !!prefeitura?.biometria_facial
 
@@ -131,7 +131,7 @@ export default function Servidores() {
                     <Link to={`/gestao/espelhos?vinculo=${l.id}`} className="rounded-lg p-2 hover:bg-slate-100" title="Espelho"><CalendarCheck2 className="size-4" /></Link>
                     {podeEscrever && <button onClick={() => setEditar(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Editar vínculo"><Pencil className="size-4" /></button>}
                     {podeEscrever && <button onClick={() => setPin(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Nova senha"><KeyRound className="size-4" /></button>}
-                    {podeEscrever && biometria && <button onClick={() => setRosto(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Biometria facial"><ScanFace className="size-4" /></button>}
+                    {podeEscrever && biometria && <button onClick={() => l.servidores && setRosto({ id: l.servidores.id, nome: l.servidores.nome })} className="rounded-lg p-2 hover:bg-slate-100" title="Biometria facial"><ScanFace className="size-4" /></button>}
                   </div>
                 </Td>
               </tr>
@@ -139,15 +139,15 @@ export default function Servidores() {
           </Tabela>
         </div>
       )}
-      <NovoServidor aberto={novo} aoFechar={() => setNovo(false)} op={op} aoSalvar={() => { setNovo(false); carregar() }} />
+      <NovoServidor aberto={novo} aoFechar={() => setNovo(false)} op={op} aoSalvar={(r) => { setNovo(false); carregar(); if (biometria) setRosto({ ...r, novo: true }) }} />
       <EditarVinculo linha={editar} aoFechar={() => setEditar(null)} op={op} aoSalvar={() => { setEditar(null); carregar() }} />
       <NovoPin linha={pin} aoFechar={() => setPin(null)} />
-      <CadastroRosto linha={rosto} temRosto={!!rosto?.servidores && comRosto.has(rosto.servidores.id)} aoFechar={() => { setRosto(null); carregar() }} />
+      <CadastroRosto alvo={rosto} temRosto={!!rosto && comRosto.has(rosto.id)} aoFechar={() => { setRosto(null); carregar() }} />
     </div>
   )
 }
 
-function NovoServidor({ aberto, aoFechar, op, aoSalvar }: { aberto: boolean; aoFechar: () => void; op: Opcoes; aoSalvar: () => void }) {
+function NovoServidor({ aberto, aoFechar, op, aoSalvar }: { aberto: boolean; aoFechar: () => void; op: Opcoes; aoSalvar: (r: { id: string; nome: string }) => void }) {
   const { prefeitura } = useSessao()
   const [nome, setNome] = useState('')
   const [cpf, setCpf] = useState('')
@@ -160,12 +160,13 @@ function NovoServidor({ aberto, aoFechar, op, aoSalvar }: { aberto: boolean; aoF
   const salvar = async () => {
     setErro(''); setEnviando(true)
     try {
-      await chamarFuncao('gestao-usuarios', {
+      const r = await chamarFuncao('gestao-usuarios', {
         acao: 'criar_servidor', prefeitura_id: prefeitura?.id, nome, cpf: soDigitos(cpf), pin, telefone,
         vinculo: { ...v, jornada_id: v.jornada_id || null, gestor_servidor_id: v.gestor_servidor_id || null },
       })
+      const nomeSalvo = nome
       setNome(''); setCpf(''); setPin(''); setTelefone(''); setV(vinculoVazio)
-      aoSalvar()
+      aoSalvar({ id: (r as { servidor_id: string }).servidor_id, nome: nomeSalvo })
     } catch (e) { setErro(mensagemErro(e)) } finally { setEnviando(false) }
   }
 
@@ -247,13 +248,13 @@ function NovoPin({ linha, aoFechar }: { linha: Linha | null; aoFechar: () => voi
   )
 }
 
-function CadastroRosto({ linha, temRosto, aoFechar }: { linha: Linha | null; temRosto: boolean; aoFechar: () => void }) {
+function CadastroRosto({ alvo, temRosto, aoFechar }: { alvo: { id: string; nome: string; novo?: boolean } | null; temRosto: boolean; aoFechar: () => void }) {
   const [etapa, setEtapa] = useState<'inicio' | 'camera' | 'ok'>('inicio')
   const [erro, setErro] = useState('')
   const [consentiu, setConsentiu] = useState(false)
-  useEffect(() => { setEtapa('inicio'); setErro(''); setConsentiu(false) }, [linha])
-  if (!linha?.servidores) return null
-  const servidorId = linha.servidores.id
+  useEffect(() => { setEtapa('inicio'); setErro(''); setConsentiu(false) }, [alvo])
+  if (!alvo) return null
+  const servidorId = alvo.id
 
   const salvar = async (r: { vetor: number[]; qualidade: number }) => {
     const { error } = await supabase.rpc('cadastrar_rosto', { p_servidor: servidorId, p_vetor: r.vetor, p_qualidade: Number(r.qualidade.toFixed(3)), p_versao: VERSAO_MODELO })
@@ -265,9 +266,10 @@ function CadastroRosto({ linha, temRosto, aoFechar }: { linha: Linha | null; tem
   }
 
   return (
-    <Modal aberto={!!linha} aoFechar={aoFechar} titulo={`Biometria facial · ${linha.servidores.nome}`}>
+    <Modal aberto={!!alvo} aoFechar={aoFechar} titulo={`Biometria facial · ${alvo.nome}`}>
       {etapa === 'inicio' && (
         <div className="space-y-4">
+          {alvo.novo && <Aviso tipo="ok">Servidor cadastrado com CPF e senha. Agora, se ele estiver presente, cadastre o rosto (ou feche e faça depois).</Aviso>}
           <p className="text-slate-600">Com o servidor presente, a câmera lê o rosto e guarda apenas um <b>código numérico criptografado</b>. Nenhuma foto é salva. A senha continua valendo sempre.</p>
           <label className="flex gap-3 rounded-xl bg-slate-50 p-3 text-sm">
             <input type="checkbox" className="mt-1 size-4" checked={consentiu} onChange={(e) => setConsentiu(e.target.checked)} />
@@ -288,7 +290,7 @@ function CadastroRosto({ linha, temRosto, aoFechar }: { linha: Linha | null; tem
       )}
       {etapa === 'ok' && (
         <div className="space-y-4 text-center">
-          <Aviso tipo="ok">Rosto cadastrado. O servidor já pode bater o ponto pelo rosto nos totens.</Aviso>
+          <Aviso tipo="ok">Rosto cadastrado. Nos totens, o servidor toca em “Bater ponto com o rosto” e é reconhecido sem digitar o CPF.</Aviso>
           <Botao className="w-full" onClick={aoFechar}>Concluir</Botao>
         </div>
       )}

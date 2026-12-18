@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Delete, Fingerprint, IdCard, KeyRound, Loader2, MonitorSmartphone, ScanFace, WifiOff, XCircle } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { cpfValido, emailDoCpf, formatarCpf, soDigitos } from '../lib/cpf'
-import { dataExtenso, horaFalada, horaLocal } from '../lib/tempo'
+import { dataExtenso, horaFalada, horaLocal, saudacao } from '../lib/tempo'
 import { Aviso, Botao, Campo, Entrada, Logo, Selecao } from '../componentes/ui'
 import CapturaRosto, { type ResultadoRosto } from '../componentes/CapturaRosto'
 
@@ -12,7 +12,7 @@ const CHAVE = 'pf:totem-chave'
 
 interface Info { autorizado: boolean; aparelho?: string; unidade?: string; prefeitura?: string; fuso?: string; biometria?: boolean }
 interface Vinc { id: string; cargo: string; matricula: string; unidade: string }
-type Etapa = 'cpf' | 'como' | 'rosto' | 'pin' | 'vinculo' | 'enviando' | 'ok' | 'erro'
+type Etapa = 'cpf' | 'como' | 'rosto' | 'rosto_direto' | 'pin' | 'vinculo' | 'enviando' | 'ok' | 'erro'
 
 function falar(t: string) {
   if (!('speechSynthesis' in window)) return
@@ -20,12 +20,12 @@ function falar(t: string) {
   speechSynthesis.cancel(); speechSynthesis.speak(u)
 }
 
-function Teclado({ aoDigitar, aoApagar }: { aoDigitar: (d: string) => void; aoApagar: () => void }) {
+function Teclado({ aoDigitar, aoApagar, compacto }: { aoDigitar: (d: string) => void; aoApagar: () => void; compacto?: boolean }) {
   return (
     <div className="grid grid-cols-3 gap-3">
       {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((t, i) => t === '' ? <span key={i} /> : (
         <button key={i} onClick={() => (t === '⌫' ? aoApagar() : aoDigitar(t))} aria-label={t === '⌫' ? 'Apagar' : t}
-          className="flex h-20 items-center justify-center rounded-3xl bg-white text-4xl font-bold text-slate-800 shadow ring-1 ring-slate-200 transition active:scale-95 active:bg-marca-50">
+          className={`flex ${compacto ? 'h-14' : 'h-20'} items-center justify-center rounded-3xl bg-white text-4xl font-bold text-slate-800 shadow ring-1 ring-slate-200 transition active:scale-95 active:bg-marca-50`}>
           {t === '⌫' ? <Delete className="size-9" /> : t}
         </button>
       ))}
@@ -99,6 +99,8 @@ export default function Totem() {
   const [online, setOnline] = useState(navigator.onLine)
   const idRef = useRef<string | null>(null)
   const rostoRef = useRef<ResultadoRosto | null>(null)
+  const semCpfRef = useRef(false) // reconhecimento só pelo rosto
+  const [pedirCpf, setPedirCpf] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const fuso = info?.fuso ?? 'America/Sao_Paulo'
 
@@ -118,13 +120,13 @@ export default function Totem() {
 
   const reiniciar = useCallback(() => {
     window.clearTimeout(timer.current)
-    setEtapa('cpf'); setCpf(''); setPin(''); setVincs([]); setResultado(null); setErro(''); idRef.current = null; rostoRef.current = null
+    setEtapa('cpf'); setCpf(''); setPin(''); setVincs([]); setResultado(null); setErro(''); idRef.current = null; rostoRef.current = null; semCpfRef.current = false; setPedirCpf(false)
   }, [])
   // sem uso por 30 s no meio do processo: volta ao início (não deixa CPF na tela)
   useEffect(() => {
     if (etapa === 'cpf' && !cpf) return
     window.clearTimeout(timer.current)
-    if (etapa === 'rosto' || etapa === 'enviando') return // a câmera tem o próprio tempo limite
+    if (etapa === 'rosto' || etapa === 'rosto_direto' || etapa === 'enviando') return // a câmera tem o próprio tempo limite
     timer.current = window.setTimeout(reiniciar, etapa === 'ok' ? 7000 : etapa === 'erro' ? 8000 : 30000)
     return () => window.clearTimeout(timer.current)
   }, [etapa, cpf, pin, reiniciar])
@@ -135,7 +137,12 @@ export default function Totem() {
       if (!navigator.onLine) throw new Error('Sem internet. O ponto NÃO foi registrado.')
       idRef.current ??= crypto.randomUUID()
       const rosto = rostoRef.current
-      const { data, error } = rosto
+      const { data, error } = rosto && semCpfRef.current
+        ? await supabase.rpc('totem_identificar_rosto', {
+          p_chave: localStorage.getItem(CHAVE), p_vetor: rosto.vetor, p_antispoof: rosto.antispoof,
+          p_vivacidade: rosto.vivacidade, p_desafio: rosto.desafio, p_id: idRef.current, p_vinculo_id: vinculoId ?? null,
+        })
+        : rosto
         ? await supabase.rpc('totem_registrar_rosto', {
           p_chave: localStorage.getItem(CHAVE), p_cpf: soDigitos(cpf), p_vetor: rosto.vetor, p_antispoof: rosto.antispoof,
           p_vivacidade: rosto.vivacidade, p_desafio: rosto.desafio, p_id: idRef.current, p_vinculo_id: vinculoId ?? null,
@@ -146,13 +153,13 @@ export default function Totem() {
       if (error) throw error
       if (data.escolher) { setVincs(data.escolher); setEtapa('vinculo'); return }
       if (!data.ok) {
-        setErro(data.erro); setPin(''); setEtapa('erro'); navigator.vibrate?.(400)
+        setErro(data.erro); setPin(''); setPedirCpf(!!data.usar_cpf && semCpfRef.current); setEtapa('erro'); navigator.vibrate?.(400)
         falar(rosto ? 'Rosto não confirmado. Tente de novo ou use a senha.' : 'CPF ou senha não conferem')
         return
       }
       setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr })
       setEtapa('ok')
-      falar(`${data.nome.split(' ')[0]}, ponto registrado. ${horaFalada(new Date(data.data_hora), fuso)}.`)
+      falar(`${saudacao(data.data_hora, fuso)}, ${data.nome.split(' ')[0]}. Ponto registrado, ${horaFalada(new Date(data.data_hora), fuso)}.`)
     } catch (e) {
       const m = mensagemErro(e)
       if (/não está autorizado/.test(m)) { localStorage.removeItem(CHAVE); carregarInfo() }
@@ -177,15 +184,22 @@ export default function Totem() {
         <div className="text-center md:text-left">
           <p className="text-8xl font-black tabular-nums tracking-tight md:text-9xl">{horaLocal(agora, fuso)}</p>
           <p className="mt-2 text-2xl text-white/80">{dataExtenso(agora, fuso)}</p>
-          <p className="mt-8 hidden items-center gap-3 text-lg text-white/70 md:flex"><Fingerprint className="size-7" /> {info.biometria ? 'Digite seu CPF e olhe para a câmera, ou use sua senha' : 'Digite seu CPF e sua senha para bater o ponto'}</p>
+          <p className="mt-8 hidden items-center gap-3 text-lg text-white/70 md:flex"><Fingerprint className="size-7" /> {info.biometria ? 'Toque em “Bater ponto com o rosto”, ou digite seu CPF' : 'Digite seu CPF e sua senha para bater o ponto'}</p>
         </div>
 
         <div className="rounded-[2rem] bg-slate-50 p-6 text-slate-900 shadow-2xl">
           {etapa === 'cpf' && (
             <div className="space-y-4">
+              {info.biometria && (<>
+                <button onClick={() => { rostoRef.current = null; semCpfRef.current = true; setEtapa('rosto_direto') }}
+                  className="flex w-full items-center justify-center gap-3 rounded-3xl bg-marca-600 p-5 text-white shadow-lg transition active:scale-95">
+                  <ScanFace className="size-12" /><span className="text-2xl font-extrabold">BATER PONTO COM O ROSTO</span>
+                </button>
+                <p className="text-center text-sm font-semibold text-slate-400">ou digite seu CPF</p>
+              </>)}
               <p className="flex items-center justify-center gap-2 text-2xl font-bold"><IdCard className="size-8 text-marca-600" /> Seu CPF</p>
-              <div className="rounded-2xl bg-white py-4 text-center text-4xl font-bold tracking-wider ring-1 ring-slate-200">{formatarCpf(cpf) || <span className="text-slate-300">000.000.000-00</span>}</div>
-              <Teclado aoDigitar={(d) => setCpf((c) => soDigitos(c + d).slice(0, 11))} aoApagar={() => setCpf((c) => c.slice(0, -1))} />
+              <div className="rounded-2xl bg-white py-3 text-center text-4xl font-bold tracking-wider ring-1 ring-slate-200">{formatarCpf(cpf) || <span className="text-slate-300">000.000.000-00</span>}</div>
+              <Teclado compacto={info.biometria} aoDigitar={(d) => setCpf((c) => soDigitos(c + d).slice(0, 11))} aoApagar={() => setCpf((c) => c.slice(0, -1))} />
               {soDigitos(cpf).length === 11 && !cpfValido(cpf) && <Aviso tipo="erro">CPF inválido. Confira os números.</Aviso>}
               <Botao className="h-16 w-full text-xl" disabled={!cpfValido(cpf)} onClick={() => setEtapa(info.biometria ? 'como' : 'pin')}>Continuar</Botao>
             </div>
@@ -210,6 +224,14 @@ export default function Totem() {
                 aoConcluir={(r) => { rostoRef.current = r; registrar() }}
                 aoFalhar={(m) => { setErro(m); setEtapa('erro'); falar(m) }} />
               <Botao variante="secundario" className="h-14 w-full" onClick={() => setEtapa('pin')}><KeyRound className="size-5" /> Usar a senha</Botao>
+            </div>
+          )}
+          {etapa === 'rosto_direto' && (
+            <div className="space-y-4">
+              <CapturaRosto
+                aoConcluir={(r) => { rostoRef.current = r; registrar() }}
+                aoFalhar={(m) => { setErro(m); setPedirCpf(true); setEtapa('erro'); falar(m) }} />
+              <Botao variante="secundario" className="h-14 w-full" onClick={reiniciar}><IdCard className="size-5" /> Digitar o CPF</Botao>
             </div>
           )}
           {etapa === 'pin' && (
@@ -239,7 +261,8 @@ export default function Totem() {
             <div className="surgir flex flex-col items-center gap-3 py-8 text-center" aria-live="assertive">
               <div className="flex size-40 items-center justify-center rounded-full bg-ok-500 text-white shadow-xl"><CheckCircle2 className="size-28" /></div>
               <p className="text-3xl font-extrabold text-ok-600">PONTO REGISTRADO</p>
-              <p className="text-2xl font-bold">{resultado.nome}</p>
+              <p className="text-2xl font-bold">{saudacao(resultado.data_hora, fuso)}, {resultado.nome.split(' ')[0]}!</p>
+              <p className="-mt-2 text-slate-500">{resultado.nome}</p>
               <p className="text-7xl font-black tabular-nums">{horaLocal(resultado.data_hora, fuso)}</p>
               <p className="text-slate-500">Nº {resultado.nsr} · comprovante em “Meus pontos” no celular</p>
               <Botao className="mt-2 h-14 w-full text-lg" onClick={reiniciar}>Próximo</Botao>
@@ -250,7 +273,12 @@ export default function Totem() {
               <XCircle className="size-28 text-red-600" />
               <p className="text-2xl font-extrabold text-red-700">O ponto NÃO foi registrado</p>
               <p className="text-lg">{erro}</p>
-              <Botao className="h-14 w-full text-lg" onClick={() => (pin === '' && cpfValido(cpf) && !/tentativas|internet/i.test(erro) ? setEtapa(rostoRef.current || info.biometria ? 'como' : 'pin') : reiniciar())}>Tentar de novo</Botao>
+              {pedirCpf ? (
+                <div className="grid w-full gap-3">
+                  <Botao className="h-14 w-full text-lg" onClick={() => { reiniciar(); semCpfRef.current = true; setEtapa('rosto_direto') }}><ScanFace className="size-5" /> Tentar o rosto de novo</Botao>
+                  <Botao variante="secundario" className="h-14 w-full text-lg" onClick={reiniciar}><IdCard className="size-5" /> Digitar o CPF</Botao>
+                </div>
+              ) : <Botao className="h-14 w-full text-lg" onClick={() => (pin === '' && cpfValido(cpf) && !/tentativas|internet/i.test(erro) ? setEtapa(rostoRef.current || info.biometria ? 'como' : 'pin') : reiniciar())}>Tentar de novo</Botao>}
             </div>
           )}
         </div>

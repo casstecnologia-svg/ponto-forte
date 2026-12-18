@@ -97,3 +97,9 @@ export function somarMes(mes: string, n: number): string {
   const d = new Date(Date.UTC(a, m - 1 + n, 1))
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }
+
+/** Bom dia (5h–11h), boa tarde (12h–17h) ou boa noite, no fuso da prefeitura. */
+export function saudacao(d: Date | string, fuso = FUSO_PADRAO): string {
+  const h = Number(partes(new Date(d), fuso).hour)
+  return h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite'
+}

@@ -24,6 +24,7 @@ Ponto a decidir: comparação no agente (mais simples, confia no aparelho autori
 - Verificação 1:1 no totem autorizado: CPF → "Olhar para a câmera" → prova de vida → comparação **no servidor** (`totem_registrar_rosto`) com limiar da prefeitura (0,72 normal / 0,80 rigoroso). Marcação gravada com `metodo = 'rosto'` e a semelhança.
 - Prova de vida: desafio em ordem sorteada (virar o rosto para os dois lados e fechar/abrir os olhos), o rosto não pode trocar no meio, uma só pessoa na imagem, notas mínimas dos modelos anti-foto e vivacidade, limite de 30 s. Foto parada não passa (testado).
 - Limites honestos: não é PAD certificado (ISO/IEC 30107-3); um vídeo bem feito da pessoa ou máscara 3D podem enganar. Por isso o rosto só vale em **totem autorizado** (presencial) e a senha sempre funciona. 5 falhas bloqueiam o CPF naquele aparelho por 15 min.
+- **Sem CPF (identificação 1:N)**: no totem, "Bater ponto com o rosto" procura a pessoa entre os rostos cadastrados da prefeitura (`totem_identificar_rosto`). Exige semelhança maior (limiar + 0,06, mínimo 0,78) e diferença de pelo menos 0,06 para a segunda pessoa mais parecida; na dúvida não escolhe ninguém e pede o CPF. 10 falhas em 5 min no aparelho bloqueiam o modo sem CPF. Saudação falada: bom dia / boa tarde / boa noite + nome.
 - Ligar/desligar: só o administrador municipal, em `Conformidade`, depois do RIPD. Fica na auditoria.
 
 ## LGPD (obrigatório antes de ativar com dados reais)

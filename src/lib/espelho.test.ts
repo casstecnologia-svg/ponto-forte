@@ -100,3 +100,13 @@ describe('espelho', () => {
     expect(r.totais.previsto).toBe(480 * 18) // 23 dias úteis no mês menos 9, 10, 14, 15 e 16
   })
 })
+
+import { saudacao } from './tempo'
+describe('saudação', () => {
+  it('usa o horário da prefeitura', () => {
+    expect(saudacao('2026-12-18T10:00:00Z', 'America/Sao_Paulo')).toBe('Bom dia') // 7h
+    expect(saudacao('2026-12-18T16:00:00Z', 'America/Sao_Paulo')).toBe('Boa tarde') // 13h
+    expect(saudacao('2026-12-18T23:30:00Z', 'America/Sao_Paulo')).toBe('Boa noite') // 20h30
+    expect(saudacao('2026-12-18T06:00:00Z', 'America/Sao_Paulo')).toBe('Boa noite') // 3h
+  })
+})

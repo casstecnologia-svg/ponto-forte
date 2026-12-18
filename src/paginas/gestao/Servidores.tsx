@@ -31,7 +31,7 @@ export function useOpcoes(prefeituraId?: string) {
 }
 
 interface Linha {
-  id: string; matricula: string; regime: string; cargo: string; modalidade: string; ativo: boolean
+  id: string; matricula: string; regime: string; cargo: string; modalidade: string; politica_registro: string; ativo: boolean
   unidade_id: string; jornada_id: string | null; gestor_servidor_id: string | null; data_inicio: string
   servidores: { id: string; nome: string; cpf_mascarado: string } | null
   unidades: { nome: string; secretarias: { nome: string } | null } | null
@@ -39,7 +39,7 @@ interface Linha {
   gestor: { nome: string } | null
 }
 
-const vinculoVazio = { matricula: '', regime: 'estatutario', cargo: '', unidade_id: '', jornada_id: '', gestor_servidor_id: '', modalidade: 'presencial', data_inicio: new Date().toISOString().slice(0, 10) }
+const vinculoVazio = { matricula: '', regime: 'estatutario', cargo: '', unidade_id: '', jornada_id: '', gestor_servidor_id: '', modalidade: 'presencial', politica_registro: 'livre', data_inicio: new Date().toISOString().slice(0, 10) }
 
 function CamposVinculo({ v, set, op }: { v: typeof vinculoVazio; set: (v: typeof vinculoVazio) => void; op: Opcoes }) {
   const at = (k: keyof typeof vinculoVazio) => (e: { target: { value: string } }) => set({ ...v, [k]: e.target.value })
@@ -69,6 +69,11 @@ function CamposVinculo({ v, set, op }: { v: typeof vinculoVazio; set: (v: typeof
           <option value="remoto">Teletrabalho</option><option value="externo">Trabalho externo</option>
         </Selecao>
       </Campo>
+      <Campo rotulo="Onde pode bater o ponto" ajuda="Fora do totem, o registro vale mas vai para a chefia validar">
+        <Selecao value={v.politica_registro} onChange={at('politica_registro')}>
+          <option value="livre">Totem ou celular (com GPS)</option><option value="somente_totem">Somente no totem da unidade</option>
+        </Selecao>
+      </Campo>
     </div>
   )
 }
@@ -85,7 +90,7 @@ export default function Servidores() {
   const carregar = useCallback(async () => {
     if (!prefeitura) return
     const { data } = await supabase.from('vinculos')
-      .select('id, matricula, regime, cargo, modalidade, ativo, unidade_id, jornada_id, gestor_servidor_id, data_inicio, servidores!vinculos_servidor_id_fkey(id, nome, cpf_mascarado), unidades(nome, secretarias(nome)), jornadas(nome), gestor:servidores!vinculos_gestor_servidor_id_fkey(nome)')
+      .select('id, matricula, regime, cargo, modalidade, politica_registro, ativo, unidade_id, jornada_id, gestor_servidor_id, data_inicio, servidores!vinculos_servidor_id_fkey(id, nome, cpf_mascarado), unidades(nome, secretarias(nome)), jornadas(nome), gestor:servidores!vinculos_gestor_servidor_id_fkey(nome)')
       .eq('prefeitura_id', prefeitura.id).order('matricula')
     setLista((data ?? []) as unknown as Linha[])
   }, [prefeitura])
@@ -183,7 +188,7 @@ function EditarVinculo({ linha, aoFechar, op, aoSalvar }: { linha: Linha | null;
   useEffect(() => {
     if (!linha) return
     setV({ matricula: linha.matricula, regime: linha.regime, cargo: linha.cargo, unidade_id: linha.unidade_id, jornada_id: linha.jornada_id ?? '',
-      gestor_servidor_id: linha.gestor_servidor_id ?? '', modalidade: linha.modalidade, data_inicio: linha.data_inicio })
+      gestor_servidor_id: linha.gestor_servidor_id ?? '', modalidade: linha.modalidade, politica_registro: linha.politica_registro, data_inicio: linha.data_inicio })
     setAtivo(linha.ativo); setErro('')
     supabase.from('afastamentos').select('tipo, inicio, fim').eq('vinculo_id', linha.id).order('inicio', { ascending: false }).limit(5).then(({ data }) => setAfast(data ?? []))
   }, [linha])

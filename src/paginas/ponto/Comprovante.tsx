@@ -41,7 +41,7 @@ export default function Comprovante() {
     ['Hora', `${horaLocal(d.data_hora, d.fuso, true)} (UTC${d.utc_offset})`],
     ['NSR', String(d.nsr).padStart(9, '0')],
     ['Origem', d.origem],
-    ['Localização', { na_unidade: 'Na unidade', fora_da_unidade: 'Fora da unidade', sem_localizacao: 'Não informada', sem_cerca: 'Não exigida' }[d.situacao_local] ?? d.situacao_local],
+    ['Localização', { na_unidade: 'Na unidade', fora_da_unidade: 'Fora da unidade', sem_localizacao: 'Não informada', sem_cerca: 'Não exigida', totem: 'Totem autorizado', fora_do_totem: 'Fora do totem' }[d.situacao_local] ?? d.situacao_local],
   ]
 
   const compartilhar = async () => {

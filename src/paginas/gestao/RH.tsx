@@ -335,6 +335,7 @@ export function Conformidade() {
     [true, 'Sem bloqueio de marcação', 'Nenhum registro é impedido por horário, local, escala ou falta de autorização prévia.'],
     [true, 'NSR sequencial por estabelecimento', 'Numeração contínua por CNPJ, gerada no servidor, segura em registros simultâneos.'],
     [true, 'Horário oficial do servidor', 'A hora vem do servidor de banco, não do celular, com fuso e deslocamento UTC.'],
+    [true, 'Totens autorizados', 'Aparelho fixo da unidade com chave própria (hash no banco), sem ninguém logado; PIN errado limitado a 5 tentativas.'],
     [true, 'Encadeamento SHA-256', 'Cada marcação carrega o hash da anterior: qualquer adulteração quebra a cadeia.'],
     [true, 'Comprovante após cada marcação', 'Disponível ao trabalhador sem autorização, com NSR, CNPJ, CPF, data e hora.'],
     [true, 'Tratamento separado (PTRP)', 'Inclusões, desconsiderações e abonos em registros à parte, com autor, motivo e data.'],

@@ -127,7 +127,7 @@ export default function BaterPonto() {
           <div className="w-full rounded-2xl bg-amber-50 p-4 text-left ring-1 ring-amber-200">
             <p className="flex items-center gap-2 font-bold text-amber-900">
               {resultado.situacao_local === 'sem_localizacao' ? <MapPinOff className="size-5" /> : <MapPin className="size-5" />}
-              {resultado.situacao_local === 'sem_localizacao' ? 'Sem localização' : 'Você está fora da unidade'}
+              {resultado.situacao_local === 'sem_localizacao' ? 'Sem localização' : resultado.situacao_local === 'fora_do_totem' ? 'Seu ponto deve ser no totem' : 'Você está fora da unidade'}
             </p>
             <p className="mt-1 text-sm text-amber-900">Seu ponto já está valendo. {resultado.validacao_id && 'Seu gestor vai confirmar.'}</p>
             {resultado.validacao_id && !justificou && (

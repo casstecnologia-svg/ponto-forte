@@ -212,3 +212,67 @@ describe('função gestao-usuarios', () => {
     expect((await invocar(admin, { acao: 'criar_servidor', prefeitura_id: PREF, nome: 'Fulano', cpf: '62819482112', pin: '123456', vinculo: {} })).corpo.erro).toMatch(/fácil/)
   })
 })
+
+describe('modo totem', () => {
+  let chave: string, dispId: string
+  const anon = () => createClient(URL, ANON, { auth: { persistSession: false } })
+
+  it('só RH/administração autoriza aparelho; banco guarda apenas o hash', async () => {
+    const { data: un } = await admin.from('unidades').select('id').eq('nome', 'Paço Municipal').single()
+    expect((await joao.rpc('autorizar_dispositivo', { p_unidade: un!.id, p_nome: 'Tablet pirata' })).error).not.toBeNull()
+    const { data, error } = await admin.rpc('autorizar_dispositivo', { p_unidade: un!.id, p_nome: 'Tablet da recepção' })
+    expect(error).toBeNull()
+    chave = data.chave; dispId = data.id
+    const { data: d } = await service.from('dispositivos').select('chave_hash').eq('id', dispId).single()
+    expect(d!.chave_hash).not.toBe(chave)
+    expect(d!.chave_hash).toHaveLength(64)
+  })
+
+  it('totem sem login mostra a unidade e registra com CPF + PIN como presencial', async () => {
+    const info = await anon().rpc('totem_info', { p_chave: chave })
+    expect(info.data.autorizado).toBe(true)
+    expect(info.data.unidade).toBe('Paço Municipal')
+    const { data, error } = await anon().rpc('totem_registrar', { p_chave: chave, p_cpf: '083.016.613-05', p_pin: '135790', p_id: randomUUID() })
+    expect(error).toBeNull()
+    expect(data.ok).toBe(true)
+    expect(data.situacao_local).toBe('totem')
+    expect(data.remota).toBe(false)
+    expect(data.nome).toBe('João Batista Pereira')
+    const { data: m } = await service.from('marcacoes').select('origem, dispositivo_id').eq('id', data.id).single()
+    expect(m).toEqual({ origem: 'totem', dispositivo_id: dispId })
+  })
+
+  it('chave falsa é recusada', async () => {
+    const r = await anon().rpc('totem_registrar', { p_chave: 'abc', p_cpf: '08301661305', p_pin: '135790', p_id: randomUUID() })
+    expect(r.error).not.toBeNull()
+    expect((await anon().rpc('totem_info', { p_chave: 'abc' })).data.autorizado).toBe(false)
+  })
+
+  it('PIN errado: responde genérico e bloqueia após 5 tentativas', async () => {
+    for (let i = 0; i < 5; i++) {
+      const r = await anon().rpc('totem_registrar', { p_chave: chave, p_cpf: '18609139034', p_pin: '000000', p_id: randomUUID() })
+      expect(r.data.ok).toBe(false)
+    }
+    const bloqueado = await anon().rpc('totem_registrar', { p_chave: chave, p_cpf: '18609139034', p_pin: '975310', p_id: randomUUID() })
+    expect(bloqueado.error?.message).toMatch(/tentativas/)
+  })
+
+  it('política "somente totem": registro pelo celular vale, mas vai para a chefia', async () => {
+    const vinc = (await joao.from('vinculos').select('id').single()).data!.id
+    await admin.from('vinculos').update({ politica_registro: 'somente_totem' }).eq('id', vinc)
+    const { data, error } = await joao.rpc('registrar_ponto', { p_id: randomUUID(), p_latitude: -17.0481, p_longitude: -50.1453, p_precisao: 5 })
+    expect(error).toBeNull()
+    expect(data.situacao_local).toBe('fora_do_totem')
+    expect(data.validacao_id).toBeTruthy()
+    // o app não consegue se passar por totem
+    const fingido = await joao.rpc('registrar_ponto', { p_id: randomUUID(), p_origem: 'totem' })
+    expect(fingido.data.situacao_local).toBe('fora_do_totem')
+    await admin.from('vinculos').update({ politica_registro: 'livre' }).eq('id', vinc)
+  })
+
+  it('aparelho revogado para de funcionar', async () => {
+    expect((await admin.rpc('revogar_dispositivo', { p_id: dispId })).error).toBeNull()
+    const r = await anon().rpc('totem_registrar', { p_chave: chave, p_cpf: '08301661305', p_pin: '135790', p_id: randomUUID() })
+    expect(r.error?.message).toMatch(/autorizado/)
+  })
+})

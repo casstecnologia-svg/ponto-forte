@@ -89,7 +89,7 @@ export default function Painel() {
                   <Td className="font-bold tabular-nums">{horaLocal(u.data_hora, fuso)}</Td>
                   <Td>{u.servidores?.nome}</Td>
                   <Td className="text-slate-500">{u.unidades?.nome}</Td>
-                  <Td>{u.remota && <Selo cor="amarelo">{u.situacao_local === 'sem_localizacao' ? 'Sem local' : 'Fora'}</Selo>}</Td>
+                  <Td>{u.situacao_local === 'totem' ? <Selo cor="verde">Totem</Selo> : u.remota && <Selo cor="amarelo">{u.situacao_local === 'sem_localizacao' ? 'Sem local' : u.situacao_local === 'fora_do_totem' ? 'Fora do totem' : 'Fora'}</Selo>}</Td>
                 </tr>
               ))}
             </Tabela>

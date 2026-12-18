@@ -79,7 +79,7 @@ export function Validacoes() {
               </div>
               {v.marcacoes && <p className="mt-2 text-lg font-black tabular-nums">{dataBr(v.marcacoes.data_hora, fuso)} · {horaLocal(v.marcacoes.data_hora, fuso)}</p>}
               <p className="mt-1 flex items-center gap-1 text-sm text-amber-700"><MapPin className="size-4" />
-                {v.marcacoes?.situacao_local === 'sem_localizacao' ? 'Sem localização' : `A ${Math.round((v.marcacoes?.distancia_metros ?? 0) / 100) / 10} km da unidade`}</p>
+                {v.marcacoes?.situacao_local === 'sem_localizacao' ? 'Sem localização' : v.marcacoes?.situacao_local === 'fora_do_totem' ? 'Registrado fora do totem' : `A ${Math.round((v.marcacoes?.distancia_metros ?? 0) / 100) / 10} km da unidade`}</p>
               {v.justificativa_servidor && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-sm">“{v.justificativa_servidor}”</p>}
             </button>
           ))}
@@ -94,7 +94,8 @@ export function Validacoes() {
               <p className="text-slate-600">{sel.vinculos?.cargo} · Matrícula {sel.vinculos?.matricula} · {sel.vinculos?.unidades?.nome}</p>
               {sel.marcacoes && <p className="mt-2 text-2xl font-black tabular-nums">{dataBr(sel.marcacoes.data_hora, fuso)} às {horaLocal(sel.marcacoes.data_hora, fuso)} <span className="text-sm font-normal text-slate-500">NSR {sel.marcacoes.nsr}</span></p>}
               <p className="mt-1 text-amber-700">
-                {sel.marcacoes?.situacao_local === 'sem_localizacao' ? 'O aparelho não informou a localização.'
+                {sel.marcacoes?.situacao_local === 'fora_do_totem' ? `Servidor com regra “somente totem” registrou em outro aparelho.${sel.marcacoes.distancia_metros != null ? ` Distância informada pelo GPS: ${Math.round(sel.marcacoes.distancia_metros)} m.` : ''}`
+                  : sel.marcacoes?.situacao_local === 'sem_localizacao' ? 'O aparelho não informou a localização.'
                   : `Distância da unidade: ${Math.round(sel.marcacoes?.distancia_metros ?? 0)} m (precisão ±${Math.round(sel.marcacoes?.precisao_metros ?? 0)} m).`}
               </p>
               {sel.marcacoes?.latitude != null && (

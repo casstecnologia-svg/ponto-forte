@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Outlet } from 'react-router'
-import { BadgeCheck, Building2, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
+import { BadgeCheck, Building2, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
 import { ROTULO_PAPEL, useSessao } from '../../lib/sessao'
 import { Carregando, Logo } from '../../componentes/ui'
 
@@ -23,6 +23,7 @@ export default function LayoutGestao() {
       ...(podeEscrever ? [
         { para: '/gestao/afastamentos', rotulo: 'Férias e licenças', Icone: Plane },
         { para: '/gestao/estrutura', rotulo: 'Estrutura e jornadas', Icone: Building2 },
+        { para: '/gestao/aparelhos', rotulo: 'Aparelhos (totens)', Icone: MonitorSmartphone },
       ] : []),
     ] },
     { titulo: 'RH', itens: [

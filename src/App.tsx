@@ -2,6 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { ProvedorSessao, useSessao } from './lib/sessao'
 import { Carregando } from './componentes/ui'
 import Entrar from './paginas/Entrar'
+import Totem from './paginas/Totem'
+import Aparelhos from './paginas/gestao/Aparelhos'
 import Avisos from './paginas/Avisos'
 import LayoutServidor from './paginas/ponto/LayoutServidor'
 import BaterPonto from './paginas/ponto/BaterPonto'
@@ -45,6 +47,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/entrar" element={<Entrar />} />
+          <Route path="/totem" element={<Totem />} />
           <Route path="/" element={<Protegido><Inicio /></Protegido>} />
           <Route path="/sem-acesso" element={<Protegido><SemAcesso /></Protegido>} />
           <Route path="/ponto" element={<Protegido><LayoutServidor /></Protegido>}>
@@ -63,6 +66,7 @@ export default function App() {
             <Route path="servidores" element={<Servidores />} />
             <Route path="afastamentos" element={<Afastamentos />} />
             <Route path="estrutura" element={<Estrutura />} />
+            <Route path="aparelhos" element={<Aparelhos />} />
             <Route path="fechamento" element={<Fechamento />} />
             <Route path="acessos" element={<Acessos />} />
             <Route path="auditoria" element={<Auditoria />} />

@@ -5,6 +5,7 @@ import { supabase, mensagemErro } from '../../lib/supabase'
 import { useSessao } from '../../lib/sessao'
 import { dataBr, dataLocal, mesAtual } from '../../lib/tempo'
 import { deLatin1, lerAfd, paraLatin1, sha256Hex, type AfdLido } from '../../lib/afd'
+import { gerarAej, nomeArquivoAej, type DadosAej } from '../../lib/aej'
 import { Aviso, Botao, Campo, Cartao, Entrada, Selecao, Tabela, Td } from '../../componentes/ui'
 import { Titulo } from './LayoutGestao'
 
@@ -24,6 +25,7 @@ export default function ArquivosFiscais() {
   const [inicio, setInicio] = useState(`${mesAtual(fuso)}-01`)
   const [fim, setFim] = useState(dataLocal(new Date(), fuso))
   const [gerando, setGerando] = useState(false)
+  const [gerandoAej, setGerandoAej] = useState(false)
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro' | 'alerta'; texto: string } | null>(null)
 
   const [lido, setLido] = useState<(AfdLido & { arquivo: string; sha: string }) | null>(null)
@@ -50,6 +52,17 @@ export default function ArquivosFiscais() {
     setAviso(pend.length
       ? { tipo: 'alerta', texto: `Arquivo gerado com ${data.marcacoes} marcação(ões). Ainda falta cadastrar: ${pend.join(' e ')} (campos ficam zerados) e a assinatura .p7s com certificado ICP-Brasil.` }
       : { tipo: 'ok', texto: `Arquivo gerado com ${data.marcacoes} marcação(ões). Falta só assinar (.p7s, certificado ICP-Brasil).` })
+  }
+
+  const gerarAejArquivo = async () => {
+    setAviso(null); setGerandoAej(true)
+    const { data, error } = await supabase.rpc('dados_aej', { p_estabelecimento: estab, p_inicio: inicio, p_fim: fim })
+    setGerandoAej(false)
+    if (error) return setAviso({ tipo: 'erro', texto: mensagemErro(error) })
+    const d = data as DadosAej
+    const r = gerarAej(d, inicio, fim)
+    baixar(nomeArquivoAej(d.empregador.cnpj, inicio, fim), r.conteudo)
+    setAviso({ tipo: 'ok', texto: `AEJ gerado: ${r.vinculos} vínculo(s) e ${r.marcacoes} marcação(ões) já tratadas (inclusões e desconsiderações aprovadas). Falta só assinar (.p7s, certificado ICP-Brasil).` })
   }
 
   const escolherArquivo = async (f: File | undefined) => {
@@ -82,10 +95,10 @@ export default function ArquivosFiscais() {
 
   return (
     <div>
-      <Titulo sub="Arquivo Fonte de Dados (AFD) da Portaria MTP 671/2021, Anexo V.">Arquivos fiscais</Titulo>
+      <Titulo sub="AFD (Anexo V) e AEJ (Anexo VI) da Portaria MTP 671/2021.">Arquivos fiscais</Titulo>
       {aviso && <div className="mb-4"><Aviso tipo={aviso.tipo}>{aviso.texto}</Aviso></div>}
       <div className="grid gap-6 lg:grid-cols-2">
-        <Cartao titulo={<span className="flex items-center gap-2"><Download className="size-5 text-marca-600" /> Gerar AFD do Ponto Forte</span>}>
+        <Cartao titulo={<span className="flex items-center gap-2"><Download className="size-5 text-marca-600" /> Gerar AFD e AEJ</span>}>
           <div className="space-y-3">
             <p className="text-sm text-slate-600">Arquivo oficial com todas as marcações e registros do período, para fiscalização ou auditoria. Um arquivo por CNPJ.</p>
             <Campo rotulo="Estabelecimento (CNPJ)">
@@ -95,8 +108,11 @@ export default function ArquivosFiscais() {
               <Campo rotulo="De"><Entrada type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} /></Campo>
               <Campo rotulo="Até"><Entrada type="date" value={fim} onChange={(e) => setFim(e.target.value)} /></Campo>
             </div>
-            <Botao className="w-full" carregando={gerando} disabled={!estab || !inicio || !fim} onClick={gerar}><Download className="size-4" /> Baixar AFD</Botao>
-            <p className="flex gap-2 text-xs text-slate-500"><ShieldCheck className="size-4 shrink-0" /> ISO 8859-1, CRC-16/KERMIT nos registros 1 a 5 e hash SHA-256 encadeado nas marcações (tipo 7).</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Botao carregando={gerando} disabled={!estab || !inicio || !fim} onClick={gerar}><Download className="size-4" /> Baixar AFD</Botao>
+              <Botao variante="secundario" carregando={gerandoAej} disabled={!estab || !inicio || !fim} onClick={gerarAejArquivo}><Download className="size-4" /> Baixar AEJ</Botao>
+            </div>
+            <p className="flex gap-2 text-xs text-slate-500"><ShieldCheck className="size-4 shrink-0" /> AFD: marcações originais (Anexo V, com CRC e hash). AEJ: jornada já tratada, com inclusões, desconsiderações e horário contratual (Anexo VI).</p>
           </div>
         </Cartao>
 

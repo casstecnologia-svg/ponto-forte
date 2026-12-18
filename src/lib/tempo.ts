@@ -103,3 +103,13 @@ export function saudacao(d: Date | string, fuso = FUSO_PADRAO): string {
   const h = Number(partes(new Date(d), fuso).hour)
   return h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite'
 }
+
+/** Data e hora no formato dos arquivos fiscais: "AAAA-MM-ddThh:mm:00-0300". */
+export function dataHoraFiscal(d: Date | string, fuso = FUSO_PADRAO): string {
+  const inst = new Date(d)
+  const p = partes(inst, fuso)
+  const local = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second)
+  const desloc = Math.round((local - Math.floor(inst.getTime() / 1000) * 1000) / 60000)
+  const a = Math.abs(desloc)
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00${desloc < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}${String(a % 60).padStart(2, '0')}`
+}

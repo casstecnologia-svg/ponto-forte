@@ -5,6 +5,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { emailDoCpf } from '../src/lib/cpf'
 import { conferirAfdRepP, crc16Kermit, lerAfd } from '../src/lib/afd'
+import { gerarAej, type DadosAej } from '../src/lib/aej'
 
 const URL = process.env.SUPABASE_URL ?? 'http://127.0.0.1:54321'
 const ANON = process.env.SUPABASE_ANON_KEY!
@@ -497,5 +498,24 @@ describe('AFD (Portaria 671)', () => {
     expect(orig![0].linha).toBe(afd.registros[0].linha)
     // importada é imutável
     expect((await service.from('marcacoes_importadas').delete().neq('nsr', 0)).error?.message).toMatch(/imutável/)
+  })
+})
+
+describe('AEJ (Portaria 671)', () => {
+  it('só gestão total obtém os dados; arquivo traz todas as marcações do CNPJ', async () => {
+    const estab = (await admin.from('estabelecimentos').select('id').eq('padrao', true).single()).data!.id
+    const hoje = new Date().toISOString().slice(0, 10)
+    expect((await joao.rpc('dados_aej', { p_estabelecimento: estab, p_inicio: hoje, p_fim: hoje })).error).not.toBeNull()
+    const { data, error } = await admin.rpc('dados_aej', { p_estabelecimento: estab, p_inicio: '2026-01-01', p_fim: '2026-12-31' })
+    expect(error).toBeNull()
+    const d = data as DadosAej
+    const { conteudo } = gerarAej(d, '2026-01-01', '2026-12-31')
+    const l = conteudo.split('\r\n').slice(0, -1)
+    expect(l[0]).toMatch(/^01\|1\|11222333000181\|/)
+    expect(l.filter((x) => x.startsWith('03|')).length).toBe(d.vinculos.length)
+    expect(l.filter((x) => x.startsWith('05|')).length).toBe(d.marcacoes.length + d.ajustes.filter((a) => a.tipo === 'inclusao').length)
+    expect(l.some((x) => /^02\|\d+\|1\|/.test(x))).toBe(true) // relógio importado entra como REP-C
+    // CPF completo nunca vai para quem não é RH: dados_aej exige gestão total
+    expect(l.at(-2)!.startsWith('99|1|')).toBe(true)
   })
 })

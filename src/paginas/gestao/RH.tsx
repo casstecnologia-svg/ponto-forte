@@ -344,7 +344,7 @@ export function Conformidade() {
     [true, 'Isolamento entre prefeituras (RLS)', 'Cada prefeitura só enxerga os próprios dados; escopo por secretaria e chefia.'],
     [true, 'Biometria facial opcional e protegida', 'Desligada por padrão; nenhuma foto é guardada, só código numérico criptografado (Vault), comparado no servidor; prova de vida; senha sempre disponível.'],
     [true, 'Arquivo AFD (REP-P)', 'Gerado no leiaute 004 do Anexo V: NSR único por CNPJ, CRC-16/KERMIT, hash SHA-256 encadeado. Importa AFD de relógios de terceiros.'],
-    [false, 'Arquivo AEJ (PTRP)', 'Leiaute do Anexo VI — próxima etapa.'],
+    [true, 'Arquivo AEJ (PTRP)', 'Leiaute 002 do Anexo VI, montado com a mesma lógica do espelho: marcações tratadas, horário contratual, REPs e ausências.'],
     [false, 'Assinatura ICP-Brasil (art. 88)', 'PAdES no comprovante e CAdES nos arquivos fiscais — depende do certificado da prefeitura.'],
     [false, 'Registro no INPI e Atestado Técnico', 'Exigências para REP-P de celetistas — feitas na homologação.'],
     [false, 'Normas municipais', 'Estatuto e decretos de frequência de cada município precisam ser conferidos antes do uso oficial.'],

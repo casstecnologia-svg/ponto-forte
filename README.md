@@ -24,6 +24,7 @@ npm run dev                       # http://localhost:5173
 | Gestora (Maria) | CPF `526.018.159-06` | PIN `246810` |
 | Servidor (João) | CPF `083.016.613-05` | PIN `135790` |
 | Professora (Ana) | CPF `186.091.390-34` | PIN `975310` |
+| Dono da plataforma | aba **Gestão / RH**, `plataforma@demo.pontoforte.app` | `Demo@Plataforma2026` |
 
 ## Testes
 
@@ -40,6 +41,8 @@ Para a integração: `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` vêm de `
 supabase/migrations/   banco: tenants, perfis, RLS, ponto imutável, tratamento, fechamento
 supabase/functions/    gestao-usuarios (cadastro por CPF/PIN, papéis) — usa a chave de serviço no servidor
 supabase/seed.sql      prefeitura fictícia de Jandaia
+src/paginas/Totem.tsx  modo totem (/totem) para tablet ou PC fixo autorizado
+src/paginas/Plataforma.tsx  painel do dono da plataforma (criar prefeituras)
 src/lib/espelho.ts     cálculo determinístico do espelho (sem IA)
 src/paginas/ponto/     telas do servidor
 src/paginas/gestao/    telas da gestão

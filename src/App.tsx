@@ -4,6 +4,8 @@ import { Carregando } from './componentes/ui'
 import Entrar from './paginas/Entrar'
 import Totem from './paginas/Totem'
 import Aparelhos from './paginas/gestao/Aparelhos'
+import Substitutos from './paginas/gestao/Substitutos'
+import Plataforma from './paginas/Plataforma'
 import Avisos from './paginas/Avisos'
 import LayoutServidor from './paginas/ponto/LayoutServidor'
 import BaterPonto from './paginas/ponto/BaterPonto'
@@ -25,9 +27,9 @@ function Protegido({ children }: { children: React.ReactNode }) {
 }
 
 function Inicio() {
-  const { servidor, ehGestao, carregando } = useSessao()
+  const { servidor, ehGestao, ehAdminPlataforma, carregando } = useSessao()
   if (carregando) return <Carregando />
-  return <Navigate to={servidor ? '/ponto' : ehGestao ? '/gestao' : '/sem-acesso'} replace />
+  return <Navigate to={servidor ? '/ponto' : ehGestao ? '/gestao' : ehAdminPlataforma ? '/plataforma' : '/sem-acesso'} replace />
 }
 
 function SemAcesso() {
@@ -48,6 +50,7 @@ export default function App() {
         <Routes>
           <Route path="/entrar" element={<Entrar />} />
           <Route path="/totem" element={<Totem />} />
+          <Route path="/plataforma" element={<Protegido><Plataforma /></Protegido>} />
           <Route path="/" element={<Protegido><Inicio /></Protegido>} />
           <Route path="/sem-acesso" element={<Protegido><SemAcesso /></Protegido>} />
           <Route path="/ponto" element={<Protegido><LayoutServidor /></Protegido>}>
@@ -67,6 +70,7 @@ export default function App() {
             <Route path="afastamentos" element={<Afastamentos />} />
             <Route path="estrutura" element={<Estrutura />} />
             <Route path="aparelhos" element={<Aparelhos />} />
+            <Route path="substitutos" element={<Substitutos />} />
             <Route path="fechamento" element={<Fechamento />} />
             <Route path="acessos" element={<Acessos />} />
             <Route path="auditoria" element={<Auditoria />} />

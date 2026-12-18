@@ -276,3 +276,40 @@ describe('modo totem', () => {
     expect(r.error?.message).toMatch(/autorizado/)
   })
 })
+
+describe('plataforma e substitutos', () => {
+  it('só o dono da plataforma cria prefeitura; nova prefeitura fica isolada', async () => {
+    const dono = await entrar('plataforma@demo.pontoforte.app', 'Demo@Plataforma2026')
+    const corpo = { acao: 'provisionar_prefeitura', nome: 'Prefeitura de Teste', municipio: 'Testelândia', uf: 'GO', cnpj: '11444777000161',
+      admin_email: 'rh@teste.gov.br', admin_senha: 'SenhaForte#2026', secretarias: ['Educação', 'Saúde'] }
+    expect((await invocar(admin, corpo)).status).toBe(403)
+    const r = await invocar(dono, corpo)
+    expect(r.corpo.erro).toBeUndefined()
+    const resumo = await dono.rpc('plataforma_resumo')
+    expect(resumo.data.map((p: { nome: string }) => p.nome)).toContain('Prefeitura de Teste')
+    // dono da plataforma não vê servidores de ninguém
+    expect((await dono.from('servidores').select('id')).data).toHaveLength(0)
+    // admin novo enxerga só a própria prefeitura
+    const rh = await entrar('rh@teste.gov.br', 'SenhaForte#2026')
+    const { data: prefs } = await rh.from('prefeituras').select('nome')
+    expect(prefs!.map((p) => p.nome)).toEqual(['Prefeitura de Teste'])
+    expect((await rh.from('vinculos').select('id')).data).toHaveLength(0)
+    expect((await invocar(dono, corpo)).corpo.erro).toMatch(/CNPJ/)
+  })
+
+  it('substituto vigente passa a validar pela chefia', async () => {
+    const { data: ids } = await admin.from('servidores').select('id, nome')
+    const id = (n: string) => ids!.find((x) => x.nome.startsWith(n))!.id
+    const hoje = new Date().toISOString().slice(0, 10)
+    const { error } = await maria.from('delegacoes').insert({ prefeitura_id: PREF, gestor_servidor_id: id('Maria'), substituto_servidor_id: id('Ana'), inicio: hoje, fim: hoje })
+    expect(error).toBeNull()
+    const { data } = await ana.from('vinculos').select('matricula')
+    expect(data!.map((x) => x.matricula)).toContain('2034')
+    // João registra sem GPS: vai para validação, e a substituta recebe o aviso e decide
+    const { data: reg } = await joao.rpc('registrar_ponto', { p_id: randomUUID() })
+    expect(reg.validacao_id).toBeTruthy()
+    const { data: aviso } = await ana.from('notificacoes').select('id').eq('link', `/gestao/validacoes/${reg.validacao_id}`)
+    expect(aviso).toHaveLength(1)
+    expect((await ana.rpc('decidir_validacao', { p_id: reg.validacao_id, p_decisao: 'aprovada' })).error).toBeNull()
+  })
+})

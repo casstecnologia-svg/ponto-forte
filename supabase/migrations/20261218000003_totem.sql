@@ -323,3 +323,28 @@ returns void language sql security definer set search_path = public as $$
   delete from totem_tentativas where criado_em < now() - interval '30 days';
 $$;
 revoke execute on function public.limpar_tentativas_totem from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Painel da plataforma: só números agregados, sem dados pessoais
+-- ---------------------------------------------------------------------
+create or replace function public.plataforma_resumo()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if not eh_admin_plataforma() then
+    raise exception 'Somente a administração da plataforma' using errcode = '42501';
+  end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', p.id, 'nome', p.nome, 'municipio', p.municipio, 'uf', p.uf, 'cnpj', p.cnpj, 'ativo', p.ativo,
+      'criado_em', p.criado_em,
+      'vinculos_ativos', (select count(*) from vinculos v where v.prefeitura_id = p.id and v.ativo),
+      'marcacoes_30d', (select count(*) from marcacoes m where m.prefeitura_id = p.id and m.data_hora > now() - interval '30 days'),
+      'totens', (select count(*) from dispositivos d where d.prefeitura_id = p.id and d.ativo)
+    ) order by p.nome), '[]'::jsonb) from prefeituras p);
+end $$;
+revoke execute on function public.plataforma_resumo from public, anon;
+grant execute on function public.plataforma_resumo to authenticated;
+
+-- Substituto do gestor: encerrar antes do prazo (sem apagar o histórico)
+create policy delegacoes_editar on public.delegacoes for update to authenticated
+  using (public.eh_gestao_escrita(prefeitura_id) or gestor_servidor_id in (select public.meus_servidores()))
+  with check (public.eh_gestao_escrita(prefeitura_id) or gestor_servidor_id in (select public.meus_servidores()));

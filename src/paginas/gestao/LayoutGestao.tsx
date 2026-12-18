@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Outlet } from 'react-router'
-import { BadgeCheck, Building2, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
+import { BadgeCheck, Building2, CalendarCheck2, ClipboardList, FileSpreadsheet, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, MonitorSmartphone, UserRoundCog, Plane, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
 import { ROTULO_PAPEL, useSessao } from '../../lib/sessao'
 import { Carregando, Logo } from '../../componentes/ui'
 
@@ -17,6 +17,7 @@ export default function LayoutGestao() {
       { para: '/gestao/validacoes', rotulo: 'Pontos fora da unidade', Icone: BadgeCheck },
       { para: '/gestao/ajustes', rotulo: 'Pedidos de ajuste', Icone: ClipboardList },
       { para: '/gestao/espelhos', rotulo: 'Espelhos de ponto', Icone: CalendarCheck2 },
+      ...(podeEscrever || papeis.includes('gestor') ? [{ para: '/gestao/substitutos', rotulo: 'Substitutos da chefia', Icone: UserRoundCog }] : []),
     ] },
     { titulo: 'Cadastros', itens: [
       { para: '/gestao/servidores', rotulo: 'Servidores', Icone: Users },

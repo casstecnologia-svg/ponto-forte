@@ -5,6 +5,7 @@
 --   Gestora (CPF):    526.018.159-06  /  PIN 246810  (Maria — gestora da Administração)
 --   Servidor (CPF):   083.016.613-05  /  PIN 135790  (João — auxiliar administrativo)
 --   Professora (CPF): 186.091.390-34  /  PIN 975310  (Ana — Escola Municipal)
+--   Plataforma:       plataforma@demo.pontoforte.app / Demo@Plataforma2026 (cria prefeituras)
 -- =====================================================================
 
 create or replace function pg_temp.criar_usuario(p_email text, p_senha text, p_meta jsonb) returns uuid
@@ -73,6 +74,7 @@ begin
 
   -- contas
   admin_user := pg_temp.criar_usuario('admin@demo.pontoforte.app', 'Demo@Ponto2026', '{"tipo":"gestao"}');
+  insert into plataforma_admins(user_id) values (pg_temp.criar_usuario('plataforma@demo.pontoforte.app', 'Demo@Plataforma2026', '{"tipo":"plataforma"}'));
   maria_user := pg_temp.criar_usuario(pg_temp.email_cpf('52601815906'), '246810', '{"tipo":"servidor"}');
   joao_user := pg_temp.criar_usuario(pg_temp.email_cpf('08301661305'), '135790', '{"tipo":"servidor"}');
   ana_user := pg_temp.criar_usuario(pg_temp.email_cpf('18609139034'), '975310', '{"tipo":"servidor"}');

@@ -171,6 +171,61 @@ async function revogarPapel(admin: SupabaseClient, usuario: SupabaseClient, b: A
   return { ok: true }
 }
 
+
+function cnpjValido(c: string): boolean {
+  if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false
+  const calc = (n: number) => {
+    const pesos = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    const s = pesos.reduce((t, p, i) => t + p * Number(c[i]), 0)
+    const r = s % 11
+    return r < 2 ? 0 : 11 - r
+  }
+  return calc(12) === Number(c[12]) && calc(13) === Number(c[13])
+}
+
+// Dono da plataforma cria uma prefeitura nova (tenant), o CNPJ e o primeiro administrador.
+async function provisionarPrefeitura(admin: SupabaseClient, usuario: SupabaseClient, b: Acao) {
+  const { data: ehDono, error } = await usuario.rpc('eh_admin_plataforma')
+  if (error) throw new Erro(error.message, 500)
+  if (!ehDono) throw new Erro('Somente a administração da plataforma cria prefeituras', 403)
+  const nome = String(b.nome ?? '').trim()
+  const municipio = String(b.municipio ?? '').trim()
+  const uf = String(b.uf ?? '').trim().toUpperCase()
+  const cnpj = String(b.cnpj ?? '').replace(/\D/g, '')
+  if (nome.length < 5 || municipio.length < 2) throw new Erro('Informe o nome da prefeitura e o município')
+  if (!/^[A-Z]{2}$/.test(uf)) throw new Erro('UF inválida')
+  if (!cnpjValido(cnpj)) throw new Erro('CNPJ inválido')
+  const email = String(b.admin_email ?? '').trim().toLowerCase()
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Erro('E-mail do administrador inválido')
+  const senha = String(b.admin_senha ?? '')
+  if (senha.length < 10) throw new Erro('A senha provisória precisa de pelo menos 10 caracteres')
+
+  const { data: dup } = await admin.from('estabelecimentos').select('id').eq('cnpj', cnpj).maybeSingle()
+  if (dup) throw new Erro('Já existe prefeitura com este CNPJ')
+
+  const { data: pref, error: e1 } = await admin.from('prefeituras').insert({
+    nome, municipio, uf, cnpj, fuso: String(b.fuso || 'America/Sao_Paulo'),
+  }).select('id').single()
+  if (e1) throw new Erro(e1.message)
+  const { error: e2 } = await admin.from('estabelecimentos').insert({
+    prefeitura_id: pref.id, razao_social: String(b.razao_social || `Município de ${municipio}`), cnpj,
+    endereco: b.endereco || null, padrao: true,
+  })
+  if (e2) throw new Erro(e2.message)
+  const secretarias = Array.isArray(b.secretarias) ? (b.secretarias as string[]).map((x) => String(x).trim()).filter((x) => x.length >= 3) : []
+  if (secretarias.length) {
+    const { error: e3 } = await admin.from('secretarias').insert(secretarias.map((n) => ({ prefeitura_id: pref.id, nome: n })))
+    if (e3) throw new Erro(e3.message)
+  }
+  const conta = await acharOuCriarUsuario(admin, email, senha, { tipo: 'gestao', nome: b.admin_nome || null })
+  const { error: e4 } = await admin.from('membros').insert([
+    { prefeitura_id: pref.id, user_id: conta.id, papel: 'admin_municipal' },
+    { prefeitura_id: pref.id, user_id: conta.id, papel: 'rh' },
+  ])
+  if (e4) throw new Erro(e4.message)
+  return { prefeitura_id: pref.id, conta_nova: conta.novo }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   if (req.method !== 'POST') return json({ erro: 'Método não permitido' }, 405)
@@ -187,6 +242,7 @@ Deno.serve(async (req) => {
       case 'redefinir_pin': return json(await redefinirPin(admin, usuario, b))
       case 'conceder_papel': return json(await concederPapel(admin, usuario, b))
       case 'revogar_papel': return json(await revogarPapel(admin, usuario, b))
+      case 'provisionar_prefeitura': return json(await provisionarPrefeitura(admin, usuario, b))
       default: throw new Erro('Ação desconhecida')
     }
   } catch (e) {

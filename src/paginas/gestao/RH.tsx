@@ -439,8 +439,8 @@ function ConfigCalculos() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Campo rotulo="Horas a mais e a menos">
           <Selecao disabled={!pode} value={f.politica_horas} onChange={(e) => setF({ ...f, politica_horas: e.target.value as 'banco' | 'pagamento' })}>
-            <option value="banco">Banco de horas (compensa)</option>
-            <option value="pagamento">Pagar extras e descontar faltas</option>
+            <option value="banco">Banco de horas</option>
+            <option value="pagamento">Pagar e descontar</option>
           </Selecao>
         </Campo>
         <Campo rotulo="Validade do banco (meses)"><Entrada disabled={!pode || f.politica_horas !== 'banco'} type="number" min={1} max={24} value={f.banco_validade_meses} onChange={num('banco_validade_meses')} /></Campo>

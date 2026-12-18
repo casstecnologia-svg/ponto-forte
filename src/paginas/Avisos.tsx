@@ -1,9 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Bell } from 'lucide-react'
+import { Bell, BellRing } from 'lucide-react'
+import { ativarPush, desativarPush, pushAtivo, pushSuportado } from '../lib/push'
+import { mensagemErro } from '../lib/supabase'
+import { Aviso, Botao } from '../componentes/ui'
 import { supabase } from '../lib/supabase'
 import { dataBr, horaLocal } from '../lib/tempo'
 import { Carregando, Vazio } from '../componentes/ui'
+
+function AtivarCelular() {
+  const [ativo, setAtivo] = useState<boolean | null>(null)
+  const [erro, setErro] = useState('')
+  useEffect(() => { pushAtivo().then(setAtivo) }, [])
+  if (!pushSuportado()) return null
+  const alternar = async () => {
+    setErro('')
+    try { if (ativo) { await desativarPush(); setAtivo(false) } else { await ativarPush(); setAtivo(true) } } catch (e) { setErro(mensagemErro(e)) }
+  }
+  return (
+    <div className="rounded-2xl bg-marca-50 p-4 ring-1 ring-marca-200">
+      <p className="flex items-center gap-2 font-bold text-marca-900"><BellRing className="size-5" /> Avisos no celular</p>
+      <p className="mt-1 text-sm text-marca-900/80">{ativo ? 'Este aparelho recebe avisos mesmo com o app fechado.' : 'Receba os avisos mesmo com o app fechado.'}</p>
+      {erro && <div className="mt-2"><Aviso tipo="erro">{erro}</Aviso></div>}
+      <Botao variante={ativo ? 'secundario' : 'primario'} className="mt-3" onClick={alternar} disabled={ativo === null}>{ativo ? 'Desligar neste aparelho' : 'Ligar avisos neste aparelho'}</Botao>
+    </div>
+  )
+}
 
 interface Notificacao { id: number; titulo: string; corpo: string | null; link: string | null; lida: boolean; criado_em: string }
 
@@ -21,6 +43,7 @@ export default function Avisos() {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold">Avisos</h1>
+      <AtivarCelular />
       {lista.length === 0 ? <Vazio icone={<Bell className="size-12" />} titulo="Nenhum aviso por enquanto" /> : (
         <ul className="space-y-2">
           {lista.map((n) => {

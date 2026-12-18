@@ -63,3 +63,25 @@ Pendente para homologação REP-P/PTRP (celetistas): arquivos AFD/AEJ, assinatur
 ## Publicação
 
 Netlify: site `ponto-forte` (build `npm run build`, pasta `dist`). Defina `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` nas variáveis do site. Banco na nuvem ainda não definido.
+
+## Avisos no celular e WhatsApp
+
+Cada aviso do sistema entra numa fila (`fila_mensagens`) com dois canais: **push** (notificação no celular) e **whatsapp** (só para ponto fora da unidade). A função `enviar-notificacoes` processa a fila, com até 5 tentativas; falha no envio nunca afeta o registro de ponto. As mensagens não levam CPF, foto nem localização: só um título e o link para o sistema, que exige login.
+
+Variáveis da função (Supabase → Edge Functions → Secrets):
+
+| Variável | Para quê |
+|---|---|
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Push. Gere com `npx web-push generate-vapid-keys`. A pública também vai em `VITE_VAPID_PUBLIC_KEY` no Netlify. |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | WhatsApp Business Platform (Meta), com o modelo `ponto_remoto_pendente` aprovado e botão de URL `https://<app>/{{1}}`. |
+| `APP_URL` | Endereço público do app. |
+
+Agendamento (no banco da nuvem, uma vez):
+
+```sql
+select cron.schedule('enviar-notificacoes', '* * * * *', $$
+  select net.http_post(
+    url := 'https://<projeto>.supabase.co/functions/v1/enviar-notificacoes',
+    headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'service_role_key'))
+  ) $$);
+```

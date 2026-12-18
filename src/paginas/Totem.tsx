@@ -1,17 +1,18 @@
 // Modo totem: tablet ou computador fixo, autorizado pelo RH.
 // Ninguém fica logado no aparelho: cada servidor digita CPF + PIN e o totem volta ao início.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Delete, Fingerprint, IdCard, KeyRound, Loader2, MonitorSmartphone, WifiOff, XCircle } from 'lucide-react'
+import { CheckCircle2, Delete, Fingerprint, IdCard, KeyRound, Loader2, MonitorSmartphone, ScanFace, WifiOff, XCircle } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { cpfValido, emailDoCpf, formatarCpf, soDigitos } from '../lib/cpf'
 import { dataExtenso, horaFalada, horaLocal } from '../lib/tempo'
 import { Aviso, Botao, Campo, Entrada, Logo, Selecao } from '../componentes/ui'
+import CapturaRosto, { type ResultadoRosto } from '../componentes/CapturaRosto'
 
 const CHAVE = 'pf:totem-chave'
 
-interface Info { autorizado: boolean; aparelho?: string; unidade?: string; prefeitura?: string; fuso?: string }
+interface Info { autorizado: boolean; aparelho?: string; unidade?: string; prefeitura?: string; fuso?: string; biometria?: boolean }
 interface Vinc { id: string; cargo: string; matricula: string; unidade: string }
-type Etapa = 'cpf' | 'pin' | 'vinculo' | 'enviando' | 'ok' | 'erro'
+type Etapa = 'cpf' | 'como' | 'rosto' | 'pin' | 'vinculo' | 'enviando' | 'ok' | 'erro'
 
 function falar(t: string) {
   if (!('speechSynthesis' in window)) return
@@ -97,6 +98,7 @@ export default function Totem() {
   const [erro, setErro] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const idRef = useRef<string | null>(null)
+  const rostoRef = useRef<ResultadoRosto | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const fuso = info?.fuso ?? 'America/Sao_Paulo'
 
@@ -116,13 +118,14 @@ export default function Totem() {
 
   const reiniciar = useCallback(() => {
     window.clearTimeout(timer.current)
-    setEtapa('cpf'); setCpf(''); setPin(''); setVincs([]); setResultado(null); setErro(''); idRef.current = null
+    setEtapa('cpf'); setCpf(''); setPin(''); setVincs([]); setResultado(null); setErro(''); idRef.current = null; rostoRef.current = null
   }, [])
   // sem uso por 30 s no meio do processo: volta ao início (não deixa CPF na tela)
   useEffect(() => {
     if (etapa === 'cpf' && !cpf) return
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(reiniciar, etapa === 'ok' ? 7000 : etapa === 'erro' ? 6000 : 30000)
+    if (etapa === 'rosto' || etapa === 'enviando') return // a câmera tem o próprio tempo limite
+    timer.current = window.setTimeout(reiniciar, etapa === 'ok' ? 7000 : etapa === 'erro' ? 8000 : 30000)
     return () => window.clearTimeout(timer.current)
   }, [etapa, cpf, pin, reiniciar])
 
@@ -131,12 +134,22 @@ export default function Totem() {
     try {
       if (!navigator.onLine) throw new Error('Sem internet. O ponto NÃO foi registrado.')
       idRef.current ??= crypto.randomUUID()
-      const { data, error } = await supabase.rpc('totem_registrar', {
-        p_chave: localStorage.getItem(CHAVE), p_cpf: soDigitos(cpf), p_pin: pin, p_id: idRef.current, p_vinculo_id: vinculoId ?? null,
-      })
+      const rosto = rostoRef.current
+      const { data, error } = rosto
+        ? await supabase.rpc('totem_registrar_rosto', {
+          p_chave: localStorage.getItem(CHAVE), p_cpf: soDigitos(cpf), p_vetor: rosto.vetor, p_antispoof: rosto.antispoof,
+          p_vivacidade: rosto.vivacidade, p_desafio: rosto.desafio, p_id: idRef.current, p_vinculo_id: vinculoId ?? null,
+        })
+        : await supabase.rpc('totem_registrar', {
+          p_chave: localStorage.getItem(CHAVE), p_cpf: soDigitos(cpf), p_pin: pin, p_id: idRef.current, p_vinculo_id: vinculoId ?? null,
+        })
       if (error) throw error
       if (data.escolher) { setVincs(data.escolher); setEtapa('vinculo'); return }
-      if (!data.ok) { setErro(data.erro); setPin(''); setEtapa('erro'); falar('CPF ou senha não conferem'); navigator.vibrate?.(400); return }
+      if (!data.ok) {
+        setErro(data.erro); setPin(''); setEtapa('erro'); navigator.vibrate?.(400)
+        falar(rosto ? 'Rosto não confirmado. Tente de novo ou use a senha.' : 'CPF ou senha não conferem')
+        return
+      }
       setResultado({ nome: data.nome, data_hora: data.data_hora, nsr: data.nsr })
       setEtapa('ok')
       falar(`${data.nome.split(' ')[0]}, ponto registrado. ${horaFalada(new Date(data.data_hora), fuso)}.`)
@@ -164,7 +177,7 @@ export default function Totem() {
         <div className="text-center md:text-left">
           <p className="text-8xl font-black tabular-nums tracking-tight md:text-9xl">{horaLocal(agora, fuso)}</p>
           <p className="mt-2 text-2xl text-white/80">{dataExtenso(agora, fuso)}</p>
-          <p className="mt-8 hidden items-center gap-3 text-lg text-white/70 md:flex"><Fingerprint className="size-7" /> Digite seu CPF e sua senha para bater o ponto</p>
+          <p className="mt-8 hidden items-center gap-3 text-lg text-white/70 md:flex"><Fingerprint className="size-7" /> {info.biometria ? 'Digite seu CPF e olhe para a câmera, ou use sua senha' : 'Digite seu CPF e sua senha para bater o ponto'}</p>
         </div>
 
         <div className="rounded-[2rem] bg-slate-50 p-6 text-slate-900 shadow-2xl">
@@ -174,7 +187,29 @@ export default function Totem() {
               <div className="rounded-2xl bg-white py-4 text-center text-4xl font-bold tracking-wider ring-1 ring-slate-200">{formatarCpf(cpf) || <span className="text-slate-300">000.000.000-00</span>}</div>
               <Teclado aoDigitar={(d) => setCpf((c) => soDigitos(c + d).slice(0, 11))} aoApagar={() => setCpf((c) => c.slice(0, -1))} />
               {soDigitos(cpf).length === 11 && !cpfValido(cpf) && <Aviso tipo="erro">CPF inválido. Confira os números.</Aviso>}
-              <Botao className="h-16 w-full text-xl" disabled={!cpfValido(cpf)} onClick={() => setEtapa('pin')}>Continuar</Botao>
+              <Botao className="h-16 w-full text-xl" disabled={!cpfValido(cpf)} onClick={() => setEtapa(info.biometria ? 'como' : 'pin')}>Continuar</Botao>
+            </div>
+          )}
+          {etapa === 'como' && (
+            <div className="space-y-4">
+              <p className="text-center text-2xl font-bold">Como quer bater o ponto?</p>
+              <button onClick={() => { rostoRef.current = null; setEtapa('rosto') }}
+                className="flex w-full flex-col items-center gap-2 rounded-3xl bg-marca-600 p-6 text-white shadow-lg transition active:scale-95">
+                <ScanFace className="size-20" /><span className="text-2xl font-extrabold">OLHAR PARA A CÂMERA</span>
+              </button>
+              <button onClick={() => { rostoRef.current = null; setEtapa('pin') }}
+                className="flex w-full items-center justify-center gap-3 rounded-3xl bg-white p-5 text-xl font-bold text-slate-800 shadow ring-1 ring-slate-200 transition active:scale-95">
+                <KeyRound className="size-8 text-marca-600" /> DIGITAR SENHA
+              </button>
+              <Botao variante="secundario" className="h-14 w-full" onClick={reiniciar}>Voltar</Botao>
+            </div>
+          )}
+          {etapa === 'rosto' && (
+            <div className="space-y-4">
+              <CapturaRosto
+                aoConcluir={(r) => { rostoRef.current = r; registrar() }}
+                aoFalhar={(m) => { setErro(m); setEtapa('erro'); falar(m) }} />
+              <Botao variante="secundario" className="h-14 w-full" onClick={() => setEtapa('pin')}><KeyRound className="size-5" /> Usar a senha</Botao>
             </div>
           )}
           {etapa === 'pin' && (
@@ -215,7 +250,7 @@ export default function Totem() {
               <XCircle className="size-28 text-red-600" />
               <p className="text-2xl font-extrabold text-red-700">O ponto NÃO foi registrado</p>
               <p className="text-lg">{erro}</p>
-              <Botao className="h-14 w-full text-lg" onClick={() => (pin === '' && cpfValido(cpf) && !/tentativas|internet/i.test(erro) ? setEtapa('pin') : reiniciar())}>Tentar de novo</Botao>
+              <Botao className="h-14 w-full text-lg" onClick={() => (pin === '' && cpfValido(cpf) && !/tentativas|internet/i.test(erro) ? setEtapa(rostoRef.current || info.biometria ? 'como' : 'pin') : reiniciar())}>Tentar de novo</Botao>
             </div>
           )}
         </div>

@@ -4,7 +4,7 @@ import { supabase } from './supabase'
 
 export type Papel = 'admin_municipal' | 'rh' | 'secretario' | 'gestor' | 'servidor' | 'auditor'
 
-export interface Prefeitura { id: string; nome: string; municipio: string; uf: string; fuso: string; validar_ponto_remoto: boolean }
+export interface Prefeitura { id: string; nome: string; municipio: string; uf: string; fuso: string; validar_ponto_remoto: boolean; biometria_facial: boolean; biometria_limiar: number }
 export interface Membro { id: string; prefeitura_id: string; papel: Papel; secretaria_id: string | null }
 export interface Servidor { id: string; prefeitura_id: string; nome: string; nome_social: string | null; cpf_mascarado: string }
 export interface Vinculo {
@@ -61,7 +61,7 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
     }
     try {
       const [p, m, s, a] = await Promise.all([
-        supabase.from('prefeituras').select('id, nome, municipio, uf, fuso, validar_ponto_remoto').order('nome'),
+        supabase.from('prefeituras').select('id, nome, municipio, uf, fuso, validar_ponto_remoto, biometria_facial, biometria_limiar').order('nome'),
         supabase.from('membros').select('id, prefeitura_id, papel, secretaria_id').eq('user_id', uid).eq('ativo', true),
         supabase.from('servidores').select('id, prefeitura_id, nome, nome_social, cpf_mascarado').eq('user_id', uid).eq('ativo', true),
         supabase.from('plataforma_admins').select('user_id').eq('user_id', uid),

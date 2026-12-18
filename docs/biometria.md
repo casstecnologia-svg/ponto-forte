@@ -1,6 +1,6 @@
 # Biometria no Ponto Forte — plano
 
-Situação: **não implementada**. Este documento descreve como será feita. Nada de simulador é apresentado como biometria funcional.
+Situação: **facial implementada nos totens** (desligada por padrão); **digital ainda não implementada**.
 
 ## Digital — leitor Futronic FS80H (Jandaia)
 
@@ -16,9 +16,15 @@ O navegador não acessa leitor USB diretamente. A integração terá três parte
 
 Ponto a decidir: comparação no agente (mais simples, confia no aparelho autorizado) ou no servidor (template nunca sai do banco; exige serviço de comparação fora do Supabase Edge, que não roda Java/.NET).
 
-## Facial com prova de vida
+## Facial com prova de vida (implementada)
 
-Câmera do tablet/celular, verificação **1:1** (é você mesmo?), com **prova de vida** para não aceitar foto ou vídeo. Prova de vida confiável exige fornecedor especializado; será avaliado com testes reais antes de ligar.
+- Motor: Human (TensorFlow.js) rodando **no próprio aparelho**; modelos servidos pelo app (`public/modelos`, copiados no build). Funciona em webcam comum, tablet e celular, no navegador.
+- O aparelho calcula um **vetor de 1024 números** (não é foto e não volta a ser foto). Nenhuma imagem sai do aparelho.
+- Cadastro pelo RH (`Servidores` → ícone de rosto), com o servidor presente: prova de vida + 6 leituras de frente, média. O vetor é gravado **criptografado** (`pgp_sym_encrypt`, chave no Vault) em `biometria_rostos`, sem acesso pela API.
+- Verificação 1:1 no totem autorizado: CPF → "Olhar para a câmera" → prova de vida → comparação **no servidor** (`totem_registrar_rosto`) com limiar da prefeitura (0,72 normal / 0,80 rigoroso). Marcação gravada com `metodo = 'rosto'` e a semelhança.
+- Prova de vida: desafio em ordem sorteada (virar o rosto para os dois lados e fechar/abrir os olhos), o rosto não pode trocar no meio, uma só pessoa na imagem, notas mínimas dos modelos anti-foto e vivacidade, limite de 30 s. Foto parada não passa (testado).
+- Limites honestos: não é PAD certificado (ISO/IEC 30107-3); um vídeo bem feito da pessoa ou máscara 3D podem enganar. Por isso o rosto só vale em **totem autorizado** (presencial) e a senha sempre funciona. 5 falhas bloqueiam o CPF naquele aparelho por 15 min.
+- Ligar/desligar: só o administrador municipal, em `Conformidade`, depois do RIPD. Fica na auditoria.
 
 ## LGPD (obrigatório antes de ativar com dados reais)
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { CheckCircle2, CircleDashed, Download, Lock, LockOpen, Plus, ShieldCheck, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDashed, Download, Lock, LockOpen, Plus, ScanFace, ShieldCheck, Trash2 } from 'lucide-react'
 import { supabase, chamarFuncao, mensagemErro } from '../../lib/supabase'
 import { ROTULO_PAPEL, ROTULO_REGIME, useSessao, type Papel } from '../../lib/sessao'
 import { calcularEspelho, ROTULO_AFASTAMENTO, type AjusteBase, type Jornada } from '../../lib/espelho'
@@ -342,6 +342,7 @@ export function Conformidade() {
     [true, 'Fechamento auditado', 'Fechar e reabrir competência exige permissão e motivo, com trilha imutável.'],
     [true, 'LGPD: CPF separado e minimização', 'CPF em tabela restrita, localização só no momento da marcação, mensagens externas sem dados pessoais.'],
     [true, 'Isolamento entre prefeituras (RLS)', 'Cada prefeitura só enxerga os próprios dados; escopo por secretaria e chefia.'],
+    [true, 'Biometria facial opcional e protegida', 'Desligada por padrão; nenhuma foto é guardada, só código numérico criptografado (Vault), comparado no servidor; prova de vida; senha sempre disponível.'],
     [false, 'Arquivo AFD (REP-P) e AEJ (PTRP)', 'Layouts oficiais dos Anexos da Portaria 671 — próxima etapa.'],
     [false, 'Assinatura ICP-Brasil (art. 88)', 'PAdES no comprovante e CAdES nos arquivos fiscais — depende do certificado da prefeitura.'],
     [false, 'Registro no INPI e Atestado Técnico', 'Exigências para REP-P de celetistas — feitas na homologação.'],
@@ -350,6 +351,7 @@ export function Conformidade() {
   return (
     <div>
       <Titulo sub="Situação real do sistema frente à Portaria MTP 671/2021, CLT e LGPD. Nada aqui é declaração de homologação.">Conformidade legal</Titulo>
+      <ConfigBiometria />
       <div className="grid gap-3 md:grid-cols-2">
         {itens.map(([ok, t, d]) => (
           <div key={t} className="flex gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
@@ -360,5 +362,45 @@ export function Conformidade() {
       </div>
       <p className="mt-6 text-sm text-slate-500">Para servidores estatutários e comissionados valem o estatuto e os decretos municipais; a Portaria 671 se aplica aos empregados celetistas.</p>
     </div>
+  )
+}
+
+function ConfigBiometria() {
+  const { prefeitura, ehAdmin, recarregar } = useSessao()
+  const [ripd, setRipd] = useState(false)
+  const [erro, setErro] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  if (!prefeitura) return null
+  const ligada = prefeitura.biometria_facial
+  const salvar = async (campos: { biometria_facial?: boolean; biometria_limiar?: number }) => {
+    setErro(''); setSalvando(true)
+    const { error } = await supabase.from('prefeituras').update(campos).eq('id', prefeitura.id)
+    setSalvando(false)
+    if (error) setErro(mensagemErro(error)); else { setRipd(false); await recarregar() }
+  }
+  return (
+    <Cartao className="mb-6" titulo={<span className="flex items-center gap-2"><ScanFace className="size-5 text-marca-600" /> Biometria facial {ligada ? <Selo cor="verde">ligada</Selo> : <Selo>desligada</Selo>}</span>}>
+      <div className="space-y-3 text-sm text-slate-600">
+        <p>Permite bater o ponto olhando para a câmera dos <b>totens autorizados</b>, com prova de vida (virar o rosto e piscar). A senha continua valendo sempre. Rosto é dado sensível (LGPD, art. 11): antes de ligar, a prefeitura deve ter o <b>Relatório de Impacto (RIPD)</b> e informar os servidores.</p>
+        {!ehAdmin ? <p className="text-slate-500">Somente o administrador municipal liga ou desliga.</p> : ligada ? (
+          <div className="flex flex-wrap items-end gap-3">
+            <Campo rotulo="Rigor da comparação">
+              <Selecao value={String(prefeitura.biometria_limiar)} onChange={(e) => salvar({ biometria_limiar: Number(e.target.value) })}>
+                <option value="0.72">Normal (recomendado)</option>
+                <option value="0.8">Rigoroso (pode pedir mais tentativas)</option>
+              </Selecao>
+            </Campo>
+            <Botao variante="secundario" carregando={salvando} onClick={() => salvar({ biometria_facial: false })}>Desligar biometria</Botao>
+          </div>
+        ) : (<>
+          <label className="flex gap-3 rounded-xl bg-slate-50 p-3">
+            <input type="checkbox" className="mt-1 size-4" checked={ripd} onChange={(e) => setRipd(e.target.checked)} />
+            <span>Confirmo que a prefeitura aprovou o Relatório de Impacto à Proteção de Dados para a biometria facial e informará os servidores.</span>
+          </label>
+          <Botao disabled={!ripd} carregando={salvando} onClick={() => salvar({ biometria_facial: true })}>Ligar biometria facial</Botao>
+        </>)}
+        {erro && <Aviso tipo="erro">{erro}</Aviso>}
+      </div>
+    </Cartao>
   )
 }

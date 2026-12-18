@@ -313,3 +313,78 @@ describe('plataforma e substitutos', () => {
     expect((await ana.rpc('decidir_validacao', { p_id: reg.validacao_id, p_decisao: 'aprovada' })).error).toBeNull()
   })
 })
+
+describe('biometria facial', () => {
+  const anon = () => createClient(URL, ANON, { auth: { persistSession: false } })
+  // vetores sintéticos de 1024 números (o aparelho manda só números, nunca foto)
+  const aleatorio = () => Array.from({ length: 1024 }, () => Math.random() - 0.5)
+  const ruido = (v: number[], f: number) => v.map((x) => x + (Math.random() - 0.5) * f)
+  const rostoJoao = aleatorio()
+  let chave: string, idJoao: string
+
+  beforeAll(async () => {
+    const { data: un } = await admin.from('unidades').select('id').eq('nome', 'UBS Central').single()
+    chave = (await admin.rpc('autorizar_dispositivo', { p_unidade: un!.id, p_nome: 'Tablet com câmera' })).data.chave
+    idJoao = (await admin.from('servidores').select('id').like('nome', 'João%').single()).data!.id
+    await admin.from('vinculos').update({ politica_registro: 'livre' }).eq('servidor_id', idJoao)
+  })
+
+  it('vem desligada: não cadastra nem registra até a prefeitura ligar', async () => {
+    const c = await admin.rpc('cadastrar_rosto', { p_servidor: idJoao, p_vetor: rostoJoao, p_qualidade: 0.9, p_versao: 'teste' })
+    expect(c.error?.message).toMatch(/desligada/)
+    const r = await anon().rpc('totem_registrar_rosto', { p_chave: chave, p_cpf: '08301661305', p_vetor: rostoJoao,
+      p_antispoof: 0.9, p_vivacidade: 0.9, p_desafio: true, p_id: randomUUID() })
+    expect(r.data.usar_senha).toBe(true)
+  })
+
+  it('só administração liga; RH cadastra e o vetor fica criptografado', async () => {
+    expect((await joao.rpc('cadastrar_rosto', { p_servidor: idJoao, p_vetor: rostoJoao, p_qualidade: 0.9, p_versao: 'teste' })).error).not.toBeNull()
+    const { error } = await admin.from('prefeituras').update({ biometria_facial: true }).eq('id', PREF)
+    expect(error).toBeNull()
+    expect((await admin.rpc('cadastrar_rosto', { p_servidor: idJoao, p_vetor: rostoJoao, p_qualidade: 0.9, p_versao: 'teste' })).error).toBeNull()
+    const { data } = await service.from('biometria_rostos').select('vetor_cifrado').eq('servidor_id', idJoao).single()
+    expect(String(data!.vetor_cifrado)).not.toContain(String(rostoJoao[0]).slice(0, 8))
+    // ninguém lê a tabela pela API, nem o RH
+    expect((await admin.from('biometria_rostos').select('*')).data).toHaveLength(0)
+    expect((await admin.rpc('rostos_cadastrados', { p_prefeitura: PREF })).data).toHaveLength(1)
+  })
+
+  it('rosto que confere registra como presencial, método rosto', async () => {
+    const id = randomUUID()
+    const { data, error } = await anon().rpc('totem_registrar_rosto', { p_chave: chave, p_cpf: '08301661305',
+      p_vetor: ruido(rostoJoao, 0.3), p_antispoof: 0.8, p_vivacidade: 0.9, p_desafio: true, p_id: id })
+    expect(error).toBeNull()
+    expect(data.ok).toBe(true)
+    expect(data.situacao_local).toBe('totem')
+    const { data: m } = await service.from('marcacoes').select('metodo, semelhanca, origem').eq('id', id).single()
+    expect(m!.metodo).toBe('rosto')
+    expect(Number(m!.semelhanca)).toBeGreaterThan(0.72)
+    // e uma marcação comum depois continua como senha
+    const outra = await joao.rpc('registrar_ponto', { p_id: randomUUID() })
+    const { data: m2 } = await service.from('marcacoes').select('metodo, semelhanca').eq('id', outra.data.id).single()
+    expect(m2).toEqual({ metodo: 'senha', semelhanca: null })
+  })
+
+  it('rosto de outra pessoa é recusado', async () => {
+    const r = await anon().rpc('totem_registrar_rosto', { p_chave: chave, p_cpf: '08301661305', p_vetor: aleatorio(),
+      p_antispoof: 0.8, p_vivacidade: 0.9, p_desafio: true, p_id: randomUUID() })
+    expect(r.data.ok).toBe(false)
+    expect(r.data.erro).toMatch(/não confere/)
+  })
+
+  it('sem prova de vida (desafio não cumprido) é recusado mesmo com o rosto certo', async () => {
+    const r = await anon().rpc('totem_registrar_rosto', { p_chave: chave, p_cpf: '08301661305', p_vetor: rostoJoao,
+      p_antispoof: 0.8, p_vivacidade: 0.9, p_desafio: false, p_id: randomUUID() })
+    expect(r.data.ok).toBe(false)
+    expect(r.data.erro).toMatch(/pessoa/)
+  })
+
+  it('aparelho não autorizado não usa o rosto; excluir apaga o cadastro', async () => {
+    const r = await anon().rpc('totem_registrar_rosto', { p_chave: 'x', p_cpf: '08301661305', p_vetor: rostoJoao,
+      p_antispoof: 0.8, p_vivacidade: 0.9, p_desafio: true, p_id: randomUUID() })
+    expect(r.error?.message).toMatch(/autorizado/)
+    expect((await admin.rpc('excluir_rosto', { p_servidor: idJoao })).error).toBeNull()
+    expect((await admin.rpc('rostos_cadastrados', { p_prefeitura: PREF })).data).toHaveLength(0)
+    await admin.from('prefeituras').update({ biometria_facial: false }).eq('id', PREF)
+  })
+})

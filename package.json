@@ -14,10 +14,13 @@
     "db:iniciar": "supabase start",
     "db:resetar": "supabase db reset",
     "db:parar": "supabase stop",
-    "funcoes:servir": "supabase functions serve"
+    "funcoes:servir": "supabase functions serve",
+    "predev": "node scripts/copiar-modelos.mjs",
+    "prebuild": "node scripts/copiar-modelos.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
+    "@vladmandic/human": "^3.3.6",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

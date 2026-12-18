@@ -28,3 +28,6 @@ dist-ssr
 supabase/.temp
 supabase/.branches
 supabase/functions/.env
+public/modelos
+teste-rosto.html
+public/teste-rosto

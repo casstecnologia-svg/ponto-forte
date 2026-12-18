@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { CalendarCheck2, KeyRound, Pencil, Plus, Search, Users } from 'lucide-react'
+import { CalendarCheck2, KeyRound, Pencil, Plus, ScanFace, Search, Trash2, Users } from 'lucide-react'
+import CapturaRosto from '../../componentes/CapturaRosto'
+import { VERSAO_MODELO } from '../../lib/rosto'
 import { supabase, chamarFuncao, mensagemErro } from '../../lib/supabase'
 import { ROTULO_REGIME, useSessao } from '../../lib/sessao'
 import { cpfValido, formatarCpf, soDigitos } from '../../lib/cpf'
@@ -86,6 +88,9 @@ export default function Servidores() {
   const [novo, setNovo] = useState(false)
   const [editar, setEditar] = useState<Linha | null>(null)
   const [pin, setPin] = useState<Linha | null>(null)
+  const [rosto, setRosto] = useState<Linha | null>(null)
+  const [comRosto, setComRosto] = useState<Set<string>>(new Set())
+  const biometria = !!prefeitura?.biometria_facial
 
   const carregar = useCallback(async () => {
     if (!prefeitura) return
@@ -93,6 +98,10 @@ export default function Servidores() {
       .select('id, matricula, regime, cargo, modalidade, politica_registro, ativo, unidade_id, jornada_id, gestor_servidor_id, data_inicio, servidores!vinculos_servidor_id_fkey(id, nome, cpf_mascarado), unidades(nome, secretarias(nome)), jornadas(nome), gestor:servidores!vinculos_gestor_servidor_id_fkey(nome)')
       .eq('prefeitura_id', prefeitura.id).order('matricula')
     setLista((data ?? []) as unknown as Linha[])
+    if (prefeitura.biometria_facial) {
+      const { data: r } = await supabase.rpc('rostos_cadastrados', { p_prefeitura: prefeitura.id })
+      setComRosto(new Set((r ?? []).map((x: { servidor_id: string }) => x.servidor_id)))
+    }
   }, [prefeitura])
   useEffect(() => { carregar() }, [carregar])
 
@@ -111,7 +120,7 @@ export default function Servidores() {
           <Tabela cabecalho={['Servidor', 'Matrícula', 'Vínculo', 'Lotação', 'Jornada', 'Chefia', '']}>
             {filtrada.map((l) => (
               <tr key={l.id} className={l.ativo ? '' : 'opacity-50'}>
-                <Td><p className="font-semibold">{l.servidores?.nome}</p><p className="text-xs text-slate-500">{l.cargo} · CPF {l.servidores?.cpf_mascarado}</p></Td>
+                <Td><p className="font-semibold">{l.servidores?.nome}</p><p className="text-xs text-slate-500">{l.cargo} · CPF {l.servidores?.cpf_mascarado}</p>{biometria && l.servidores && comRosto.has(l.servidores.id) && <Selo cor="verde">rosto cadastrado</Selo>}</Td>
                 <Td className="tabular-nums">{l.matricula}</Td>
                 <Td><Selo cor={l.regime === 'estatutario' ? 'azul' : l.regime === 'celetista' ? 'roxo' : 'cinza'}>{ROTULO_REGIME[l.regime]?.split(' (')[0]}</Selo></Td>
                 <Td><p>{l.unidades?.nome}</p><p className="text-xs text-slate-500">{l.unidades?.secretarias?.nome}</p></Td>
@@ -122,6 +131,7 @@ export default function Servidores() {
                     <Link to={`/gestao/espelhos?vinculo=${l.id}`} className="rounded-lg p-2 hover:bg-slate-100" title="Espelho"><CalendarCheck2 className="size-4" /></Link>
                     {podeEscrever && <button onClick={() => setEditar(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Editar vínculo"><Pencil className="size-4" /></button>}
                     {podeEscrever && <button onClick={() => setPin(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Nova senha"><KeyRound className="size-4" /></button>}
+                    {podeEscrever && biometria && <button onClick={() => setRosto(l)} className="rounded-lg p-2 hover:bg-slate-100" title="Biometria facial"><ScanFace className="size-4" /></button>}
                   </div>
                 </Td>
               </tr>
@@ -132,6 +142,7 @@ export default function Servidores() {
       <NovoServidor aberto={novo} aoFechar={() => setNovo(false)} op={op} aoSalvar={() => { setNovo(false); carregar() }} />
       <EditarVinculo linha={editar} aoFechar={() => setEditar(null)} op={op} aoSalvar={() => { setEditar(null); carregar() }} />
       <NovoPin linha={pin} aoFechar={() => setPin(null)} />
+      <CadastroRosto linha={rosto} temRosto={!!rosto?.servidores && comRosto.has(rosto.servidores.id)} aoFechar={() => { setRosto(null); carregar() }} />
     </div>
   )
 }
@@ -232,6 +243,55 @@ function NovoPin({ linha, aoFechar }: { linha: Linha | null; aoFechar: () => voi
         {msg && <Aviso tipo={msg.t}>{msg.m}</Aviso>}
         <Botao className="w-full" disabled={pin.length < 6} onClick={salvar}>Salvar senha</Botao>
       </div>
+    </Modal>
+  )
+}
+
+function CadastroRosto({ linha, temRosto, aoFechar }: { linha: Linha | null; temRosto: boolean; aoFechar: () => void }) {
+  const [etapa, setEtapa] = useState<'inicio' | 'camera' | 'ok'>('inicio')
+  const [erro, setErro] = useState('')
+  const [consentiu, setConsentiu] = useState(false)
+  useEffect(() => { setEtapa('inicio'); setErro(''); setConsentiu(false) }, [linha])
+  if (!linha?.servidores) return null
+  const servidorId = linha.servidores.id
+
+  const salvar = async (r: { vetor: number[]; qualidade: number }) => {
+    const { error } = await supabase.rpc('cadastrar_rosto', { p_servidor: servidorId, p_vetor: r.vetor, p_qualidade: Number(r.qualidade.toFixed(3)), p_versao: VERSAO_MODELO })
+    if (error) { setErro(mensagemErro(error)); setEtapa('inicio') } else setEtapa('ok')
+  }
+  const excluir = async () => {
+    const { error } = await supabase.rpc('excluir_rosto', { p_servidor: servidorId })
+    if (error) setErro(mensagemErro(error)); else aoFechar()
+  }
+
+  return (
+    <Modal aberto={!!linha} aoFechar={aoFechar} titulo={`Biometria facial · ${linha.servidores.nome}`}>
+      {etapa === 'inicio' && (
+        <div className="space-y-4">
+          <p className="text-slate-600">Com o servidor presente, a câmera lê o rosto e guarda apenas um <b>código numérico criptografado</b>. Nenhuma foto é salva. A senha continua valendo sempre.</p>
+          <label className="flex gap-3 rounded-xl bg-slate-50 p-3 text-sm">
+            <input type="checkbox" className="mt-1 size-4" checked={consentiu} onChange={(e) => setConsentiu(e.target.checked)} />
+            <span>O servidor foi informado da finalidade (registro de ponto), de que pode usar a senha no lugar do rosto e de que pode pedir a exclusão a qualquer momento (LGPD, arts. 9º e 18).</span>
+          </label>
+          {erro && <Aviso tipo="erro">{erro}</Aviso>}
+          <div className="flex flex-wrap justify-end gap-2">
+            {temRosto && <Botao variante="perigo" onClick={excluir}><Trash2 className="size-4" /> Apagar cadastro</Botao>}
+            <Botao disabled={!consentiu} onClick={() => { setErro(''); setEtapa('camera') }}><ScanFace className="size-4" /> {temRosto ? 'Cadastrar de novo' : 'Abrir câmera'}</Botao>
+          </div>
+        </div>
+      )}
+      {etapa === 'camera' && (
+        <div className="space-y-3">
+          <CapturaRosto leituras={6} voz={false} aoConcluir={salvar} aoFalhar={(m) => { setErro(m); setEtapa('inicio') }} />
+          <Botao variante="secundario" className="w-full" onClick={() => setEtapa('inicio')}>Cancelar</Botao>
+        </div>
+      )}
+      {etapa === 'ok' && (
+        <div className="space-y-4 text-center">
+          <Aviso tipo="ok">Rosto cadastrado. O servidor já pode bater o ponto pelo rosto nos totens.</Aviso>
+          <Botao className="w-full" onClick={aoFechar}>Concluir</Botao>
+        </div>
+      )}
     </Modal>
   )
 }
